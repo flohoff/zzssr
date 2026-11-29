@@ -200,8 +200,9 @@ TEST_CASE("phase biases in metres", "[satellite][bias]") {
   CHECK(l1->slips == 3);
   CHECK(osr::phaseBias(low, 11)->metres == Approx(kSpeedOfLight / 1227.60e6));
   CHECK_FALSE(osr::phaseBias(low, 15));
-  low.data.sat.sys = ssrz::GLO; // frequency needs the channel number
-  CHECK_FALSE(osr::phaseBias(low, 0));
+  low.data.sat.sys = ssrz::GLO; // every satellite has its own frequency
+  CHECK(osr::phaseBias(low, 0, -4)->metres ==
+        Approx(-0.092 * kSpeedOfLight / 1599.75e6));
 }
 
 TEST_CASE("carrier frequencies and signal bits", "[signals]") {
@@ -220,7 +221,12 @@ TEST_CASE("carrier frequencies and signal bits", "[signals]") {
   CHECK(f(ssrz::GAL, "6C") == 1278.75e6);
   CHECK(f(ssrz::BDS, "2I") == 1561.098e6);
   CHECK(f(ssrz::BDS, "6I") == 1268.52e6);
-  CHECK(f(ssrz::GLO, "1C") == 0);
+  CHECK(f(ssrz::BDS, "7I") == 1207.14e6);
+  CHECK(f(ssrz::GLO, "1C") == 1602e6); // channel 0
+  CHECK(carrierFrequency(ssrz::GLO, signalBit(ssrz::GLO, "1C"), 6) ==
+        1605.375e6);
+  CHECK(carrierFrequency(ssrz::GLO, signalBit(ssrz::GLO, "2P"), -7) ==
+        1242.9375e6);
   CHECK(carrierFrequency(ssrz::GPS, 31) == 0);
   CHECK(signalBit(ssrz::GPS, "1C") == 0);
   CHECK(signalBit(ssrz::GAL, "7Q") == 9);

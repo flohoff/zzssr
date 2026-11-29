@@ -1,7 +1,7 @@
 # zzssr
 
 Open SSRZ to RTCM observation converter: library and Linux program.
-GPS and Galileo.
+GPS, GLONASS, Galileo and BeiDou.
 
 No vendor code, no disassembly: SSRZ spec and black-box comparison only.
 
@@ -11,6 +11,15 @@ No vendor code, no disassembly: SSRZ spec and black-box comparison only.
 
 Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
 The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
+
+## Antenna file
+
+`--antex` needs the IGS satellite antenna file `igs20.atx` (about 60 MB, not in the repo):
+
+    curl -O https://files.igs.org/pub/station/general/igs20.atx
+
+- Earlier releases: `https://files.igs.org/pub/station/general/pcv_archive/`
+- Update it regularly: satellites and their numbers change.
 
 ## Run
 
@@ -57,15 +66,15 @@ The reference converter is the vendor's program, used as a black box.
 
 ## Observations and RTCM
 
-`src/eph`, `src/osr`, `src/convert`, `src/rtcm`: GPS and Galileo.
-Output: 1006, 1008, 1033, 1074, 1094.
+`src/eph`, `src/osr`, `src/convert`, `src/rtcm`.
+Output: 1006, 1008, 1033, 1230, 1074, 1084, 1094, 1124.
 
     build/obscompare s.rec out.rtcm etrf_adv-itrf.dat igs20.atx -s 120
 
 Against the 2025-03-27 version, after start-up: phase within 5 mm, code within 4 cm.
 Against the 2026-06-03 version, from the first epoch: the same limits.
 
-Use a current `igs20.atx`; an older one differs by up to 2 cm (G21).
+Differences from an outdated antenna file reach decimetres for some satellites.
 
 `tools/refrun` needs `REF_BIN` (the program) and `DATA` (antenna and datum files).
 The 2026 version also needs `REPLAY_OPTS=--no-wait` and the option `-nv=1`.
@@ -75,7 +84,7 @@ Reference behaviour, found by black box comparison:
 - 1006 = first GGA moved 100 m north; observations are computed for that
   position transformed to ITRF20, including the solid tide.
 - Log lines use the untransformed position.
-- Satellite antenna: carrier phase only; offset relative to L1/E1 plus the
+- Satellite antenna: carrier phase only; offset relative to band 1 plus the
   variation of the signal's frequency.
 - Satellites without values on the nearest grid are dropped.
 - New corrections are used about 6 s into their interval.
@@ -84,6 +93,7 @@ Reference behaviour, found by black box comparison:
 - Wet delay uses Tetens saturation pressure, not the spec humidity table.
 - Geoid: 10 degree grid.
 - Troposphere mapping improvement is not applied.
+- BeiDou corrections name ephemerides by toe / 720 s modulo 240.
 - Wind-up: orbit fixed satellite attitude, textbook sign inverted.
 
 Known differences: gridded ionosphere up to 0.4 mm on some low satellites.

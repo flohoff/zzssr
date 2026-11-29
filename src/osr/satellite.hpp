@@ -86,6 +86,8 @@ struct PhaseTerm {
   int slips; ///< see ContinuousPhaseBias::slips
 };
 /// Nothing if the stream gives none or the carrier frequency is unknown.
-std::optional<PhaseTerm> phaseBias(const LowRateEntry &low, int signal);
+/// \param channel  GLONASS frequency channel
+std::optional<PhaseTerm> phaseBias(const LowRateEntry &low, int signal,
+                                   int channel = 0);
 
 } // namespace osr

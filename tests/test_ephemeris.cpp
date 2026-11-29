@@ -1,6 +1,7 @@
 /// GPS time, broadcast ephemeris decoding, history and orbits.
 
 #include "eph/ephemeris_store.hpp"
+#include "rtklib.h"
 #include "support_eph.hpp"
 
 using namespace testing;
@@ -217,4 +218,78 @@ TEST_CASE("clock polynomial and relativity", "[ephemeris][orbit]") {
   double later;
   e->state(at(8200), pos, later);
   CHECK(std::fabs(later - clock - 1e-8) < 5e-9);
+}
+
+namespace {
+/// An RTCM3 payload produced by RTKLIB's encoder.
+Bytes encoded(rtcm_t &r, int type) {
+  REQUIRE(gen_rtcm3(&r, type, 0, 0));
+  return Bytes(r.buff + 3, r.buff + r.nbyte - 3);
+}
+} // namespace
+
+TEST_CASE("GLONASS ephemeris", "[ephemeris]") {
+  static rtcm_t r;
+  REQUIRE(init_rtcm(&r));
+  gnss::GpsTime t = at(63000);
+  r.time = gpst2time(t.week(), t.tow());
+  geph_t g{};
+  g.sat = satno(SYS_GLO, 3);
+  g.iode = 81;
+  g.frq = 5;
+  g.toe = g.tof = r.time;
+  g.pos[0] = 1.2e7;
+  g.pos[1] = 1.5e7;
+  g.pos[2] = 1.6e7;
+  g.vel[0] = -2000;
+  g.vel[1] = 2000;
+  g.taun = 1e-5;
+  r.nav.geph[2] = g;
+  r.ephsat = g.sat;
+  r.ephset = 0;
+  eph::EphemerisStore store;
+  CHECK(store.add(encoded(r, 1020), t));
+  CHECK_FALSE(store.add(encoded(r, 1020), t)); // repetition
+  const eph::Ephemeris *e = store.latest({ssrz::GLO, 3});
+  REQUIRE(e);
+  CHECK(e->channel() == 5);
+  CHECK(e->healthy());
+  CHECK(store.find({ssrz::GLO, 3}, e->iod(), 8) == e);
+  double position[3], clock;
+  e->state(e->toe(), position, clock);
+  CHECK(position[0] == Catch::Approx(1.2e7).margin(1));
+  CHECK(clock == Catch::Approx(-1e-5).margin(1e-8)); // -tau_n
+  CHECK_FALSE(store.latest({ssrz::GLO, 4}));
+  free_rtcm(&r);
+}
+
+TEST_CASE("BeiDou ephemerides are named by their reference time",
+          "[ephemeris]") {
+  static rtcm_t r;
+  REQUIRE(init_rtcm(&r));
+  gnss::GpsTime t = at(63000);
+  r.time = gpst2time(t.week(), t.tow());
+  eph_t b{};
+  b.sat = satno(SYS_CMP, 23);
+  b.A = 27906100;
+  b.e = 0.001;
+  b.i0 = 0.96;
+  b.toes = 61200; // seconds of the BeiDou week
+  int week;
+  time2bdt(gpst2bdt(r.time), &week);
+  b.week = week;
+  b.toe = b.toc = b.ttr = bdt2gpst(bdt2time(week, b.toes));
+  b.iode = b.iodc = 1;
+  r.nav.eph[b.sat - 1] = b;
+  r.ephsat = b.sat;
+  r.ephset = 0;
+  eph::EphemerisStore store;
+  REQUIRE(store.add(encoded(r, 1042), t));
+  const eph::Ephemeris *e = store.latest({ssrz::BDS, 23});
+  REQUIRE(e);
+  CHECK(e->iod() == 85); // 61200 / 720 modulo 240
+  CHECK(e->channel() == 0);
+  CHECK(store.find({ssrz::BDS, 23}, 85, 10) == e);
+  CHECK_FALSE(store.find({ssrz::BDS, 23}, 1, 10));
+  free_rtcm(&r);
 }

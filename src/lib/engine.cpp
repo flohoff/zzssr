@@ -82,7 +82,7 @@ struct Engine::Impl {
   OutputState sent;
   /// When the stream last stated the time; GPS time runs on from there.
   std::optional<double> timeSeen;
-  std::array<int, 2> sentPerSystem{}; ///< GPS, Galileo
+  std::array<int, ssrz::BDS + 1> sentPerSystem{}; ///< by ssrz::Gnss
 
   /// A GGA waiting for its output time.
   struct Due {
@@ -236,10 +236,13 @@ struct Engine::Impl {
     sent.satellites = static_cast<int>(e->observations.size());
     sentPerSystem = {};
     for (const convert::SatelliteObservation &o : e->observations)
-      ++sentPerSystem[o.sat.sys == ssrz::GAL];
+      ++sentPerSystem[o.sat.sys];
     note(Severity::Debug, "output",
-         format("epoch %.0f: %d GPS, %d Galileo, %zu bytes", sent.timeOfWeek,
-                sentPerSystem[0], sentPerSystem[1], e->rtcm.size()));
+         format("epoch %.0f: %d GPS, %d GLONASS, %d Galileo, %d BeiDou, "
+                "%zu bytes",
+                sent.timeOfWeek, sentPerSystem[ssrz::GPS],
+                sentPerSystem[ssrz::GLO], sentPerSystem[ssrz::GAL],
+                sentPerSystem[ssrz::BDS], e->rtcm.size()));
   }
 
   // --- state ----------------------------------------------------------------
@@ -307,7 +310,9 @@ struct Engine::Impl {
       c.complete = c.complete && (!p->expected || p->current);
 
     systemState(ssrz::GPS, s.gps, now);
+    systemState(ssrz::GLO, s.glonass, now);
     systemState(ssrz::GAL, s.galileo, now);
+    systemState(ssrz::BDS, s.beidou, now);
 
     s.rover = rover;
     s.rover.age = age(roverSeen, now);
@@ -319,8 +324,10 @@ struct Engine::Impl {
     s.output.age = age(outputSeen, now);
     s.output.active = outputSeen && now - *outputSeen <= kOutputTimeout;
     if (s.output.active) {
-      s.gps.sent = sentPerSystem[0];
-      s.galileo.sent = sentPerSystem[1];
+      s.gps.sent = sentPerSystem[ssrz::GPS];
+      s.glonass.sent = sentPerSystem[ssrz::GLO];
+      s.galileo.sent = sentPerSystem[ssrz::GAL];
+      s.beidou.sent = sentPerSystem[ssrz::BDS];
     }
 
     // Corrections stay usable for a while after DAB reception is lost, so

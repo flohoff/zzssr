@@ -90,11 +90,14 @@ std::vector<std::string> describe(const zzssr::State &s) {
                      part("tropo-grid", c.griddedTropo);
   if (!ages.empty())
     lines.push_back("         " + ages);
-  lines.push_back(format("satellites corrected/with ephemeris/sent: GPS "
-                         "%d/%d/%d  Galileo %d/%d/%d",
-                         s.gps.corrected, s.gps.withEphemeris, s.gps.sent,
-                         s.galileo.corrected, s.galileo.withEphemeris,
-                         s.galileo.sent));
+  std::string systems = "satellites corrected/with ephemeris/sent:";
+  for (auto [name, n] : {std::pair{"GPS", &s.gps},
+                         {"GLONASS", &s.glonass},
+                         {"Galileo", &s.galileo},
+                         {"BeiDou", &s.beidou}})
+    systems +=
+        format("  %s %d/%d/%d", name, n->corrected, n->withEphemeris, n->sent);
+  lines.push_back(systems);
 
   const zzssr::OutputState &o = s.output;
   if (o.age < 0)

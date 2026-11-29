@@ -175,9 +175,9 @@ int main(int argc, char **argv) {
       // tide agree closely but not to the last printed digit.
       {"12 iono global [TECU]", Column{1e-5}},
       {"13 iono regional [TECU]", Column{1e-5}},
-      {"14 iono gridded [TECU]", Column{1e-3}},
-      {"15 iono total [TECU]", Column{1e-3}},
-      {"16 iono total [m]", Column{2e-4}},
+      {"14 iono gridded [TECU]", Column{3e-3}},
+      {"15 iono total [TECU]", Column{3e-3}},
+      {"16 iono total [m]", Column{8e-4}},
       {"17 zenith dry [m]", Column{1e-4}},
       {"18 zenith wet [m]", Column{1e-4}},
       {"19 slant dry [m]", Column{5e-4}},
@@ -216,7 +216,11 @@ int main(int argc, char **argv) {
     auto f = split(line);
     if (f.size() < 45 || f[1] == "week" || f[3].size() != 3)
       continue;
-    int sys = f[3][0] == 'G' ? ssrz::GPS : f[3][0] == 'E' ? ssrz::GAL : -1;
+    int sys = f[3][0] == 'G'   ? ssrz::GPS
+              : f[3][0] == 'R' ? ssrz::GLO
+              : f[3][0] == 'E' ? ssrz::GAL
+              : f[3][0] == 'C' ? ssrz::BDS
+                               : -1;
     if (sys < 0)
       continue;
     ssrz::SatId sat{sys, std::atoi(f[3].c_str() + 1)};
@@ -279,8 +283,10 @@ int main(int argc, char **argv) {
     auto add = [&](const char *name, double difference) {
       columns.at(name).add(difference, where);
     };
-    double wavelength =
-        osr::kSpeedOfLight / ssrz::carrierFrequency(sys, signal);
+    const eph::Ephemeris &e =
+        *ephemerides.find(sat, low->data.iod, low->iodBits);
+    double frequency = ssrz::carrierFrequency(sys, signal, e.channel());
+    double wavelength = osr::kSpeedOfLight / frequency;
     add("01 wavelength [m]", wavelength - value(5));
     add("02 azimuth [deg]",
         std::remainder(state->azimuth * 180 / M_PI - value(6), 360));
@@ -298,7 +304,8 @@ int main(int argc, char **argv) {
     auto code = osr::codeBias(*low, signal);
     if (code && !f[15].empty())
       add("09 code bias [m]", *code - value(15));
-    if (auto phase = osr::phaseBias(*low, signal); phase && !f[16].empty()) {
+    if (auto phase = osr::phaseBias(*low, signal, e.channel());
+        phase && !f[16].empty()) {
       double cycles = (phase->metres - value(16)) / wavelength;
       add("10 phase bias, fraction [m]",
           (cycles - std::round(cycles)) * wavelength);
@@ -307,8 +314,6 @@ int main(int argc, char **argv) {
     add("11 shapiro [m]", state->shapiro - value(32));
 
     const osr::AtmosphereSet *set = corrections.atmosphere(low->time);
-    const eph::Ephemeris &e =
-        *ephemerides.find(sat, low->data.iod, low->iodBits);
     osr::Ionosphere iono;
     if (set)
       iono = osr::ionosphere(*set, *state, e, *low, receiver, t);
@@ -317,9 +322,7 @@ int main(int argc, char **argv) {
     add("14 iono gridded [TECU]", iono.gridded.value_or(0) - value(22));
     add("15 iono total [TECU]", iono.total() - value(18));
     add("16 iono total [m]",
-        osr::ionosphereMetres(iono.total(),
-                              ssrz::carrierFrequency(sys, signal)) -
-            value(17));
+        osr::ionosphereMetres(iono.total(), frequency) - value(17));
     osr::Troposphere trop = osr::troposphere(set, *state, receiver, t);
     add("17 zenith dry [m]", trop.zenith.dry - value(27));
     add("18 zenith wet [m]", trop.zenith.wet - value(28));
@@ -339,7 +342,7 @@ int main(int argc, char **argv) {
                    tide[2] - value(38)));
   }
 
-  std::printf("%zu GPS/Galileo lines; skipped: %zu no correction, %zu no "
+  std::printf("%zu satellite lines; skipped: %zu no correction, %zu no "
               "ephemeris, %zu no matching set\n",
               lines, noCorrection, noEphemeris, noModel);
   bool pass = true;

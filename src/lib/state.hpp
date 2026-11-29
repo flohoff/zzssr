@@ -128,7 +128,7 @@ struct State {
   Stage stage = Stage::NoCorrectionInput;
   InputState dab, receiver;
   SsrState ssr;
-  SystemState gps, galileo;
+  SystemState gps, glonass, galileo, beidou;
   RoverState rover;
   OutputState output;
 };

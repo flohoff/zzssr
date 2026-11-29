@@ -125,7 +125,8 @@ if(Catch2_FOUND)
     tests/test_robustness.cpp
     tests/test_satellite.cpp
     tests/test_site.cpp)
-  target_link_libraries(unit_tests zzssr convert Catch2::Catch2WithMain)
+  target_link_libraries(unit_tests zzssr convert rtklib
+                                   Catch2::Catch2WithMain)
   include(Catch)
   catch_discover_tests(unit_tests)
 else()

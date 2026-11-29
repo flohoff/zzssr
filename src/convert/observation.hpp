@@ -28,6 +28,7 @@ struct SatelliteObservation {
   ssrz::SatId sat;
   double elevation; ///< [rad]
   std::vector<SignalObservation> signals;
+  int channel = 0; ///< GLONASS frequency channel
 };
 
 /// Why satellites that have corrections are missing from an epoch.

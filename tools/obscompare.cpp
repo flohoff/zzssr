@@ -47,17 +47,22 @@ struct Stream {
   bool hasStation = false;
 };
 
-Stream decode(const std::vector<uint8_t> &data, const gtime_t &near) {
+/// \param channels  GLONASS channels (+8, 0 unknown) by slot; MSM4 does not
+///                  carry them
+Stream decode(const std::vector<uint8_t> &data, const gtime_t &near,
+              const std::vector<int> &channels) {
   static rtcm_t r;
   init_rtcm(&r);
   r.time = near;
+  for (size_t i = 0; i < channels.size() && i < MAXPRNGLO; ++i)
+    r.nav.glo_fcn[i] = channels[i];
   Stream s;
   auto collect = [&] {
     for (int i = 0; i < r.obs.n; ++i) {
       const obsd_t &o = r.obs.data[i];
       int week;
       long tow = std::lround(time2gpst(o.time, &week) * 1000);
-      for (int k = 0; k < NFREQ; ++k)
+      for (int k = 0; k < NFREQ + NEXOBS; ++k)
         if (o.code[k] && o.P[k] != 0)
           s.obs[{tow, o.sat, o.code[k]}] = {o.P[k], o.L[k],
                                             (o.LLI[k] & 1) != 0};
@@ -205,10 +210,14 @@ int main(int argc, char **argv) {
 
   // --- compare --------------------------------------------------------------
   gtime_t near = gpst2time(first.week(), first.tow());
-  Stream a = decode(ours, near);
+  std::vector<int> channels(MAXPRNGLO, 0);
+  for (int slot = 1; slot <= MAXPRNGLO; ++slot)
+    if (const auto *e = converter.ephemerides().latest({ssrz::GLO, slot}))
+      channels[slot - 1] = e->channel() + 8;
+  Stream a = decode(ours, near, channels);
   std::vector<uint8_t> reference((std::istreambuf_iterator<char>(theirsFile)),
                                  {});
-  Stream b = decode(reference, near);
+  Stream b = decode(reference, near, channels);
   if (a.hasStation && b.hasStation) {
     gnss::Vec3 d = gnss::operator-(a.station, b.station);
     std::printf("station difference %.4f m\n", gnss::norm(d));
@@ -239,7 +248,7 @@ int main(int argc, char **argv) {
   size_t onlyTheirs = 0;
   for (const auto &[key, v] : b.obs) {
     int sys = satsys(std::get<1>(key), nullptr);
-    if ((sys == SYS_GPS || sys == SYS_GAL) &&
+    if ((sys & (SYS_GPS | SYS_GLO | SYS_GAL | SYS_CMP)) &&
         ourEpochs.count(std::get<0>(key)) && !a.obs.count(key))
       ++onlyTheirs;
   }
@@ -274,10 +283,18 @@ int main(int argc, char **argv) {
           ref = &p;
       referenceSat[sys] = ref->sat;
     }
-    std::string name = std::string(sys == SYS_GPS ? "GPS " : "GAL ") +
-                       code2obs(static_cast<uint8_t>(code));
-    double frequency = code2freq(sys, static_cast<uint8_t>(code), 0);
-    double wavelength = CLIGHT / frequency;
+    const char *system = sys == SYS_GPS   ? "GPS "
+                         : sys == SYS_GLO ? "GLO "
+                         : sys == SYS_GAL ? "GAL "
+                                          : "BDS ";
+    std::string name =
+        std::string(system) + code2obs(static_cast<uint8_t>(code));
+    // GLONASS satellites differ in wavelength
+    auto wavelength = [&](int sat) {
+      int slot = 0;
+      int fcn = satsys(sat, &slot) == SYS_GLO ? channels[slot - 1] - 8 : 0;
+      return CLIGHT / code2freq(sys, static_cast<uint8_t>(code), fcn);
+    };
     for (const Pair &p : list) {
       if (&p == ref)
         continue;
@@ -287,16 +304,20 @@ int main(int argc, char **argv) {
       if (p.ours.phase == 0 || p.theirs.phase == 0 || ref->ours.phase == 0 ||
           ref->theirs.phase == 0)
         continue;
-      double cycles = (p.ours.phase - p.theirs.phase) -
-                      (ref->ours.phase - ref->theirs.phase);
-      double fraction = (cycles - std::round(cycles)) * wavelength;
-      stats[name + " phase [m]"].add(fraction);
+      // Remove the whole cycles of each satellite, then difference in metres.
+      // Both programs model the same ranges, so there is no common offset.
+      auto fraction = [&](const Pair &q) {
+        double cycles = q.ours.phase - q.theirs.phase;
+        return (cycles - std::round(cycles)) * wavelength(q.sat);
+      };
+      double difference = fraction(p) - fraction(*ref);
+      stats[name + " phase [m]"].add(difference);
       // continuity: change of the difference from one epoch to the next
       auto k = std::make_pair(p.sat * 1000 + code, ref->sat);
       auto before = previous.find(k);
       if (before != previous.end() && tow - before->second.first == 1000)
-        jumps.add((cycles - before->second.second) * wavelength);
-      previous[k] = {tow, cycles};
+        jumps.add(difference - before->second.second);
+      previous[k] = {tow, difference};
     }
   }
   for (const auto &[name, s] : stats)

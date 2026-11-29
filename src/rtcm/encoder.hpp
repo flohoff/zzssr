@@ -12,7 +12,8 @@ namespace rtcm {
 
 /// Produces for each epoch the frames
 ///   1006 station coordinates, 1008 antenna, 1033 receiver and antenna,
-///   1074 GPS and 1094 Galileo observations (MSM4).
+///   1230 GLONASS code-phase biases (all zero), and the observations as MSM4:
+///   1074 GPS, 1084 GLONASS, 1094 Galileo, 1124 BeiDou.
 /// Encoding is done by RTKLIB.
 class Encoder {
 public:

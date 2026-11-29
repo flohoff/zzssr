@@ -1,7 +1,7 @@
 #pragma once
 /// \file
-/// Broadcast ephemerides, taken from RTCM3 messages 1019 (GPS) and 1046
-/// (Galileo I/NAV).
+/// Broadcast ephemerides, taken from RTCM3 messages 1019 (GPS), 1020
+/// (GLONASS), 1042 (BeiDou) and 1046 (Galileo I/NAV).
 ///
 /// SSR orbit and clock corrections are differences to one particular broadcast
 /// ephemeris, named by its issue of data (IOD). Satellites switch to new
@@ -28,12 +28,15 @@ public:
   explicit Ephemeris(std::shared_ptr<const Data> data);
 
   ssrz::SatId sat() const;
-  /// Issue of data: 8 bit IODE for GPS, 10 bit IODnav for Galileo.
+  /// Issue of data: 8 bit IODE for GPS, 10 bit IODnav for Galileo, the time
+  /// index t_b for GLONASS; for BeiDou a number derived from toe.
   int iod() const;
   /// Reference time of the orbit.
   gnss::GpsTime toe() const;
   /// Reference time of the clock polynomial.
   gnss::GpsTime toc() const;
+  /// GLONASS frequency channel (-7..13), 0 for other systems.
+  int channel() const;
   /// False if the satellite declares itself unhealthy.
   bool healthy() const;
 
@@ -70,6 +73,9 @@ public:
   /// \param iodBits  width of that field; only the lowest iodBits bits of the
   ///                 broadcast IOD are compared (Galileo sends 10 bit IODs)
   const Ephemeris *find(const ssrz::SatId &sat, int ssrIod, int iodBits) const;
+
+  /// The most recently added ephemeris of a satellite, or nullptr.
+  const Ephemeris *latest(const ssrz::SatId &sat) const;
 
   /// Number of ephemerides held for a satellite.
   size_t count(const ssrz::SatId &sat) const;

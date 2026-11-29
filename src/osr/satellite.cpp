@@ -119,8 +119,9 @@ std::optional<double> codeBias(const LowRateEntry &low, int signal) {
   return std::nullopt;
 }
 
-std::optional<PhaseTerm> phaseBias(const LowRateEntry &low, int signal) {
-  double frequency = ssrz::carrierFrequency(low.data.sat.sys, signal);
+std::optional<PhaseTerm> phaseBias(const LowRateEntry &low, int signal,
+                                   int channel) {
+  double frequency = ssrz::carrierFrequency(low.data.sat.sys, signal, channel);
   if (frequency <= 0)
     return std::nullopt;
   for (const ContinuousPhaseBias &b : low.phase)

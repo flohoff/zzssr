@@ -25,29 +25,51 @@ gnss::GpsTime fromRtk(const gtime_t &t) {
 
 } // namespace
 
+/// GLONASS broadcasts a state vector, the other systems orbital elements.
 struct Ephemeris::Data {
   ssrz::SatId sat;
-  eph_t eph;
+  eph_t eph;   ///< unused for GLONASS
+  geph_t geph; ///< GLONASS only
+  bool glonass() const { return sat.sys == ssrz::GLO; }
 };
 
 Ephemeris::Ephemeris(std::shared_ptr<const Data> data)
     : data_(std::move(data)) {}
 
 ssrz::SatId Ephemeris::sat() const { return data_->sat; }
-int Ephemeris::iod() const { return data_->eph.iode; }
-gnss::GpsTime Ephemeris::toe() const { return fromRtk(data_->eph.toe); }
-gnss::GpsTime Ephemeris::toc() const { return fromRtk(data_->eph.toc); }
+int Ephemeris::iod() const {
+  if (data_->glonass())
+    return data_->geph.iode;
+  // BeiDou broadcasts no usable issue number. Corrections name an ephemeris by
+  // its reference time instead: units of 720 s of BDT, modulo 240.
+  if (data_->sat.sys == ssrz::BDS)
+    return static_cast<int>(data_->eph.toes) / 720 % 240;
+  return data_->eph.iode;
+}
+gnss::GpsTime Ephemeris::toe() const {
+  return fromRtk(data_->glonass() ? data_->geph.toe : data_->eph.toe);
+}
+gnss::GpsTime Ephemeris::toc() const {
+  return fromRtk(data_->glonass() ? data_->geph.toe : data_->eph.toc);
+}
+int Ephemeris::channel() const {
+  return data_->glonass() ? data_->geph.frq : 0;
+}
 
 bool Ephemeris::healthy() const {
-  // GPS: the six health bits. Galileo: RTKLIB packs E5b and E1 health and
-  // data validity into svh; any of them set means "do not use".
-  return data_->eph.svh == 0;
+  // GPS, BeiDou, GLONASS: the broadcast health bits. Galileo: RTKLIB packs E5b
+  // and E1 health and data validity into svh; any of them set means "do not
+  // use".
+  return (data_->glonass() ? data_->geph.svh : data_->eph.svh) == 0;
 }
 
 void Ephemeris::state(const gnss::GpsTime &t, double position[3],
                       double &clock) const {
   double variance;
-  eph2pos(toRtk(t), &data_->eph, position, &clock, &variance);
+  if (data_->glonass())
+    geph2pos(toRtk(t), &data_->geph, position, &clock, &variance);
+  else
+    eph2pos(toRtk(t), &data_->eph, position, &clock, &variance);
 }
 
 /// RTKLIB's RTCM3 decoder with its (large) working state.
@@ -71,7 +93,7 @@ bool EphemerisStore::add(const std::vector<uint8_t> &payload,
   if (payload.size() < 2 || payload.size() > 1023)
     return false;
   int type = payload[0] << 4 | payload[1] >> 4;
-  if (type != 1019 && type != 1046)
+  if (type != 1019 && type != 1020 && type != 1042 && type != 1046)
     return false;
 
   // RTKLIB consumes whole frames byte by byte, so frame the payload again.
@@ -91,18 +113,34 @@ bool EphemerisStore::add(const std::vector<uint8_t> &payload,
     return false;
 
   auto data = std::make_shared<Ephemeris::Data>();
-  data->eph = rtcm.nav.eph[rtcm.ephsat - 1 + MAXSAT * rtcm.ephset];
   int prn = 0;
-  int sys = satsys(rtcm.ephsat, &prn);
-  if (sys != SYS_GPS && sys != SYS_GAL)
+  switch (satsys(rtcm.ephsat, &prn)) {
+  case SYS_GPS:
+    data->sat = {ssrz::GPS, prn};
+    break;
+  case SYS_GLO:
+    data->sat = {ssrz::GLO, prn};
+    break;
+  case SYS_GAL:
+    data->sat = {ssrz::GAL, prn};
+    break;
+  case SYS_CMP:
+    data->sat = {ssrz::BDS, prn};
+    break;
+  default:
     return false; // 1019 also carries SBAS
-  data->sat = {sys == SYS_GPS ? ssrz::GPS : ssrz::GAL, prn};
+  }
+  if (data->glonass())
+    data->geph = rtcm.nav.geph[prn - 1];
+  else
+    data->eph = rtcm.nav.eph[rtcm.ephsat - 1 + MAXSAT * rtcm.ephset];
 
+  Ephemeris added{data};
   auto &list = history_[data->sat];
   for (auto it = list.begin(); it != list.end(); ++it) {
-    if (it->iod() == data->eph.iode && it->toe() == fromRtk(data->eph.toe)) {
+    if (it->iod() == added.iod() && it->toe() == added.toe()) {
       // a repetition; only a changed content (e.g. health) replaces it
-      if (it->healthy() == (data->eph.svh == 0))
+      if (it->healthy() == added.healthy())
         return false;
       list.erase(it);
       break;
@@ -124,6 +162,11 @@ const Ephemeris *EphemerisStore::find(const ssrz::SatId &sat, int ssrIod,
     if ((it->iod() & mask) == ssrIod)
       return &*it;
   return nullptr;
+}
+
+const Ephemeris *EphemerisStore::latest(const ssrz::SatId &sat) const {
+  auto list = history_.find(sat);
+  return list == history_.end() ? nullptr : &list->second.back();
 }
 
 size_t EphemerisStore::count(const ssrz::SatId &sat) const {

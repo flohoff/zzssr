@@ -42,11 +42,26 @@ int signalBit(int sys, const std::string &name) {
   return -1;
 }
 
-double carrierFrequency(int sys, int bit) {
+double carrierFrequency(int sys, int bit, int channel) {
   // the first character of the RINEX code is the frequency band
   std::string name = signalName(sys, bit);
-  if (sys == GLO || name[0] == '?')
+  if (name[0] == '?')
     return 0;
+  if (sys == GLO) {
+    switch (name[0]) {
+    case '1':
+      return 1602e6 + channel * 0.5625e6; // G1
+    case '2':
+      return 1246e6 + channel * 0.4375e6; // G2
+    case '3':
+      return 1202.025e6; // G3
+    case '4':
+      return 1600.995e6; // G1a
+    case '6':
+      return 1248.06e6; // G2a
+    }
+    return 0;
+  }
   if (sys == BDS && name[0] == '2')
     return 1561.098e6; // B1-2, "band 2" exists for BeiDou only
   switch (name[0]) {

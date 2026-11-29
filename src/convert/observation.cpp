@@ -83,9 +83,10 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
   using gnss::operator-;
   gnss::Vec3 toReceiver = gnss::unit(station - state->broadcast);
 
-  SatelliteObservation obs{sat, state->elevation, {}};
+  SatelliteObservation obs{sat, state->elevation, {}, ephemeris->channel()};
   for (const ssrz::CodeBias &bias : low->data.code) {
-    double frequency = ssrz::carrierFrequency(sat.sys, bias.signal);
+    double frequency =
+        ssrz::carrierFrequency(sat.sys, bias.signal, ephemeris->channel());
     auto code = osr::codeBias(*low, bias.signal);
     if (!code || frequency <= 0)
       continue;
@@ -94,7 +95,7 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
     double common = state->common() + trop.total();
     // the ionosphere delays the code and advances the phase
     SignalObservation s{bias.signal, common + *code + delay, std::nullopt};
-    if (auto phase = osr::phaseBias(*low, bias.signal)) {
+    if (auto phase = osr::phaseBias(*low, bias.signal, ephemeris->channel())) {
       double antenna = 0;
       if (options_.antennas) {
         int band = ssrz::signalName(sat.sys, bias.signal)[0] - '0';
@@ -133,7 +134,8 @@ ObservationBuilder::build(const gnss::GpsTime &t, const gnss::Vec3 &station,
   BuildStats local;
   BuildStats &counts = stats ? *stats : local;
   for (const ssrz::SatId &sat : corrections_.satellites()) {
-    if (sat.sys != ssrz::GPS && sat.sys != ssrz::GAL)
+    if (sat.sys != ssrz::GPS && sat.sys != ssrz::GAL && sat.sys != ssrz::GLO &&
+        sat.sys != ssrz::BDS)
       continue;
     if (auto obs = satellite(sat, t, station, geometry, counts))
       all.push_back(std::move(*obs));

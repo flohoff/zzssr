@@ -25,7 +25,7 @@ gnss::GpsTime date(const std::string &line) {
   int yoe = y - era * 400;
   int doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
   int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  int64_t days = era * int64_t{146097} + doe - 722899; // 1980-01-06
+  int64_t days = era * int64_t{146097} + doe - 723125; // 1980-01-06
   return gnss::GpsTime{days * 86400 + hour * 3600 + minute * 60, 0}.plus(
       second);
 }

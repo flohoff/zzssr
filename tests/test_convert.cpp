@@ -242,6 +242,18 @@ TEST_CASE("ANTEX satellite entries", "[antenna]") {
   CHECK_FALSE(a.find({ssrz::GPS, 5}, gnss::GpsTime{0, 0}));
 }
 
+TEST_CASE("ANTEX validity dates are exact", "[antenna]") {
+  osr::SatelliteAntennas a;
+  std::istringstream in(antexFile());
+  a.read(in);
+  // 1 January 2010 is GPS week 1564, day 5
+  gnss::GpsTime change = gnss::GpsTime::fromWeekTow(1564, 5 * 86400.0);
+  ssrz::SatId g5{ssrz::GPS, 5};
+  CHECK(a.find(g5, change.plus(-1))->frequencies.at(5).offset[2] ==
+        Approx(0.1));
+  CHECK(a.find(g5, change)->frequencies.at(5).offset[2] == Approx(0.7));
+}
+
 TEST_CASE("ANTEX without satellites is refused", "[antenna]") {
   osr::SatelliteAntennas a;
   std::istringstream empty("");
@@ -320,9 +332,39 @@ TEST_CASE("RTCM frames of an epoch", "[rtcm]") {
 TEST_CASE("unsupported satellites are not encoded", "[rtcm]") {
   rtcm::Encoder e;
   auto out = e.encode(at(100), kStation,
-                      {{{ssrz::GLO, 3}, 1.0, {{0, 2e7, std::nullopt}}},
+                      {{{ssrz::QZS, 3}, 1.0, {{0, 2e7, std::nullopt}}},
                        {{ssrz::GPS, 200}, 1.0, {{0, 2e7, std::nullopt}}}});
   CHECK(frameTypes(out) == std::vector<int>{1006, 1008, 1033});
+}
+
+TEST_CASE("RTCM frames of all four systems", "[rtcm]") {
+  rtcm::Encoder e;
+  auto out = e.encode(at(100), kStation,
+                      {observation(ssrz::GPS, 5),
+                       observation(ssrz::GAL, 31),
+                       {{ssrz::GLO, 3},
+                        1.0,
+                        {{ssrz::signalBit(ssrz::GLO, "1C"), 2.1e7, 1.1e8}},
+                        5},
+                       {{ssrz::BDS, 23},
+                        1.0,
+                        {{ssrz::signalBit(ssrz::BDS, "2I"), 2.2e7, 1.1e8},
+                         {ssrz::signalBit(ssrz::BDS, "6I"), 2.2e7, 9.3e7}}}});
+  CHECK(frameTypes(out) ==
+        std::vector<int>{1006, 1008, 1033, 1230, 1074, 1084, 1094, 1124});
+}
+
+TEST_CASE("a large system is spread over several messages", "[rtcm]") {
+  rtcm::Encoder e;
+  std::vector<convert::SatelliteObservation> many;
+  for (int id = 1; id <= 40; ++id)
+    many.push_back({{ssrz::BDS, id},
+                    1.0,
+                    {{ssrz::signalBit(ssrz::BDS, "2I"), 2.2e7, 1.1e8},
+                     {ssrz::signalBit(ssrz::BDS, "6I"), 2.2e7, 9.3e7}}});
+  // 32 satellites with two signals fill one message
+  CHECK(frameTypes(e.encode(at(100), kStation, many)) ==
+        std::vector<int>{1006, 1008, 1033, 1124, 1124});
 }
 
 // --- converter --------------------------------------------------------------
