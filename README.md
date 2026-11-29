@@ -33,11 +33,26 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
 
     build/zzssr ... --rate 10 --gnss gps,glonass,galileo,beidou
 
-- Detected on connect: Unicore (UM980 family), u-blox (identification only).
+- Detected on connect: Unicore (UM980 family), Quectel LC29H, u-blox
+  (identification only).
 - `--rate`: GGA per second (1, 2, 5, 10, 20).
 - `--gnss`: systems to track; the others are disabled.
 - Without these options settings are left alone.
-- Never saved in the receiver; sent again after a reconnect or 3 s of silence.
+- Sent again after a reconnect or 3 s of silence.
+- Unicore: never saved in the receiver.
+
+Quectel LC29H (BA, CA, DA, EA):
+
+- Settings only apply after saving: **saved in the module**, which reboots.
+- Written only if different, at most once per run.
+- Rover mode is always ensured.
+- At most 10 Hz.
+- `--gnss` sets: gps,glonass,galileo,beidou,qzss; gps,galileo,beidou,qzss;
+  gps,galileo,qzss; gps,beidou,qzss; gps,beidou; gps,qzss; beidou; gps.
+- `$PQTMRESTOREPAR` restores the defaults (not sent by us).
+
+Connection:
+
 - Reconnects after unplugging, errors or 15 s without data.
 - Use `/dev/serial/by-id/...`: `ttyUSB` numbers can change.
 - `--no-setup`: send nothing but corrections. `--no-send`: send nothing.

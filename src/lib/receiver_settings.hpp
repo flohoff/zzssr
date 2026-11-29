@@ -11,9 +11,12 @@ struct GnssSelection {
   bool gps = true, glonass = true, galileo = true, beidou = true, qzss = true;
 };
 
-/// Receiver configuration. It is applied every time the receiver (re)appears
-/// and never stored in the receiver: a power cycle brings back its own
-/// settings.
+/// Receiver configuration, applied every time the receiver (re)appears.
+///
+/// Normally nothing is stored in the receiver, so a power cycle brings back its
+/// own settings. Exception: the Quectel LC29H RTK modules accept these settings
+/// only by saving them and restarting. That is done when they differ from what
+/// the module already has.
 struct ReceiverSettings {
   /// Identify the receiver and configure it. Off: send nothing but
   /// corrections.

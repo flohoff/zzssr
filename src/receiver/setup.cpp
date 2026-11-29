@@ -1,6 +1,7 @@
 #include "receiver/setup.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace receiver {
@@ -35,6 +36,27 @@ std::vector<std::string> logFields(const std::string &text) {
   return fields;
 }
 
+/// The comma separated fields of an NMEA style sentence, the "$..." header
+/// included; empty if the checksum is wrong.
+std::vector<std::string> sentenceFields(const std::string &text) {
+  size_t star = text.rfind('*');
+  if (star == std::string::npos || star + 3 > text.size())
+    return {};
+  unsigned sum = 0;
+  for (size_t i = 1; i < star; ++i)
+    sum ^= static_cast<unsigned char>(text[i]);
+  if (std::strtoul(text.substr(star + 1, 2).c_str(), nullptr, 16) != sum)
+    return {};
+  std::vector<std::string> fields(1);
+  for (size_t i = 0; i < star; ++i) {
+    if (text[i] == ',')
+      fields.emplace_back();
+    else
+      fields.back() += text[i];
+  }
+  return fields;
+}
+
 /// A NUL padded string of a UBX payload.
 std::string padded(const std::vector<uint8_t> &data, size_t from, size_t size) {
   std::string s;
@@ -44,6 +66,14 @@ std::string padded(const std::vector<uint8_t> &data, size_t from, size_t size) {
   return s;
 }
 } // namespace
+
+std::string Setup::sentence(const std::string &body) {
+  unsigned sum = 0;
+  for (char c : body)
+    sum ^= static_cast<unsigned char>(c);
+  static const char digits[] = "0123456789ABCDEF";
+  return "$" + body + "*" + digits[sum >> 4 & 15] + digits[sum & 15];
+}
 
 std::vector<std::string>
 Setup::unicoreCommands(const zzssr::ReceiverSettings &s) {
@@ -122,6 +152,9 @@ void Setup::probe(double now) {
   if (probe_ == Probe::Unicore) {
     note(Severity::Debug, "asking for a Unicore receiver");
     send("VERSIONA");
+  } else if (probe_ == Probe::Quectel) {
+    note(Severity::Debug, "asking for a Quectel receiver");
+    send(sentence("PQTMVERNO"));
   } else {
     note(Severity::Debug, "asking for a u-blox receiver");
     // UBX-MON-VER poll: sync, class, id, length 0, checksum
@@ -134,13 +167,24 @@ void Setup::command(double now) {
   ++attempts_;
   deadline_ = now + kTimeout;
   note(Severity::Debug, "send: " + commands_.front());
-  send(commands_.front());
+  if (dialect_ == Dialect::Quectel) {
+    if (commands_.front() == "PAIR003")
+      engineOff_ = true;
+    send(sentence(commands_.front()));
+  } else {
+    send(commands_.front());
+  }
 }
 
 void Setup::later(ReceiverInfo::Setup state, const std::string &why,
                   double now) {
   double pause =
       std::min(kRetry * (1 << std::min(failures_, 8)), kLongestRetry);
+  // never leave a module with its GNSS engine switched off
+  if (engineOff_) {
+    send(sentence("PAIR002"));
+    engineOff_ = false;
+  }
   // worth a warning once; the repetitions are only noise
   note(failures_ ? Severity::Debug : Severity::Warning, why);
   ++failures_;
@@ -153,6 +197,12 @@ void Setup::later(ReceiverInfo::Setup state, const std::string &why,
 void Setup::next(double now) {
   commands_.pop_front();
   attempts_ = 0;
+  if (commands_.empty() && dialect_ == Dialect::Quectel) {
+    // first the queries, then the writes, then saving
+    planQuectelWrites();
+    if (commands_.empty())
+      planQuectelSave();
+  }
   if (!commands_.empty()) {
     command(now);
     return;
@@ -176,7 +226,14 @@ void Setup::identified(const std::string &vendor, const std::string &model,
        "detected " + vendor + " " + model + ", firmware " + firmware);
   attempts_ = 0;
   bool wanted = settings_.selectSystems || settings_.positionRate > 0;
+  // these modules also work as base stations; make sure this one is a rover
+  if (vendor == "Quectel" && (model == "LC29H(BA)" || model == "LC29H(CA)" ||
+                              model == "LC29H(DA)" || model == "LC29H(EA)")) {
+    startQuectel(now);
+    return;
+  }
   if (wanted && vendor == "Unicore") {
+    dialect_ = Dialect::Unicore;
     for (std::string &c : unicoreCommands(settings_))
       commands_.push_back(std::move(c));
     info_.setup = ReceiverInfo::Setup::Configuring;
@@ -192,6 +249,16 @@ void Setup::identified(const std::string &vendor, const std::string &model,
 void Setup::line(const std::string &text, double now) {
   if (info_.setup == ReceiverInfo::Setup::Detecting ||
       info_.setup == ReceiverInfo::Setup::Unknown) {
+    // $PQTMVERNO,LC29HAANR01A04S,2022/11/04,16:39:48*34
+    if (text.rfind("$PQTMVERNO,", 0) == 0) {
+      std::vector<std::string> f = sentenceFields(text);
+      // the version begins with the module name and its two letter variant
+      if (f.size() < 3 || f[1].size() < 7 || f[1] == "ERROR")
+        return;
+      identified("Quectel", f[1].substr(0, 5) + "(" + f[1].substr(5, 2) + ")",
+                 f[1] + " (" + f[2] + ")", now);
+      return;
+    }
     // #VERSIONA,...;"UM980","R4.10Build13504",...,"2024/04/03"*crc
     if (text.rfind("#VERSIONA,", 0) != 0)
       return;
@@ -202,6 +269,11 @@ void Setup::line(const std::string &text, double now) {
     if (f.size() >= 6 && !f[5].empty())
       firmware += " (" + f[5] + ")";
     identified("Unicore", f[0], firmware, now);
+  } else if (info_.setup == ReceiverInfo::Setup::Configuring &&
+             dialect_ == Dialect::Quectel) {
+    std::vector<std::string> f = sentenceFields(text);
+    if (!f.empty())
+      quectelReply(f, now);
   } else if (info_.setup == ReceiverInfo::Setup::Configuring) {
     // $command,<as sent>,response: OK*xx   or   response: PARSING FAILED ...
     std::string head = "$command," + commands_.front() + ",response: ";
@@ -217,6 +289,145 @@ void Setup::line(const std::string &text, double now) {
     }
     next(now);
   }
+}
+
+void Setup::startQuectel(double now) {
+  dialect_ = Dialect::Quectel;
+  writes_.clear();
+  fastRate_ = false;
+  engineOff_ = false;
+  commands_.push_back("PQTMCFGRCVRMODE,R");
+  if (settings_.selectSystems)
+    commands_.push_back("PQTMCFGCNST,R");
+  if (settings_.positionRate > 10) {
+    ++info_.failedCommands;
+    note(Severity::Warning, "this module supports at most 10 Hz");
+  } else if (settings_.positionRate > 0) {
+    commands_.push_back("PQTMCFGFIXRATE,R");
+  }
+  info_.setup = ReceiverInfo::Setup::Configuring;
+  command(now);
+}
+
+void Setup::planQuectelWrites() {
+  if (writes_.empty())
+    return;
+  std::vector<std::string> writes;
+  writes.swap(writes_);
+  // asking again for what was refused would be pointless
+  for (auto w = writes.begin(); w != writes.end();) {
+    if (refused_.count(*w)) {
+      ++info_.failedCommands;
+      note(Severity::Warning, "refused before, not sent again: " + *w);
+      w = writes.erase(w);
+    } else {
+      ++w;
+    }
+  }
+  if (writes.empty())
+    return;
+  if (saved_) {
+    ++info_.failedCommands;
+    note(Severity::Warning, "the saved settings are not in effect; not saving "
+                            "again, please power cycle the module");
+    return;
+  }
+  accepted_ = 0;
+  for (std::string &w : writes)
+    commands_.push_back(std::move(w));
+}
+
+/// After the writes: save what the module took, and restart it.
+void Setup::planQuectelSave() {
+  if (!accepted_)
+    return;
+  accepted_ = 0;
+  saved_ = true;
+  note(Severity::Info, "saving the settings in the module, which offers no "
+                       "temporary ones, and restarting it");
+  if (fastRate_) {
+    commands_.push_back("PAIR382,1"); // keep listening while the engine is off
+    commands_.push_back("PAIR003");
+  }
+  commands_.push_back("PQTMSAVEPAR");
+  if (fastRate_)
+    commands_.push_back("PAIR002");
+  commands_.push_back("PAIR023"); // reboot
+}
+
+/// An answer to the command in flight:
+///     $PAIR001,<id>,<result>
+///     $<command>,OK[,values]        $<command>,ERROR,<code>
+void Setup::quectelReply(const std::vector<std::string> &f, double now) {
+  const std::string sent = commands_.front();
+  std::string head = sent.substr(0, sent.find(','));
+  bool accepted;
+  if (head.rfind("PAIR", 0) == 0) {
+    if (f.size() < 3 || f[0] != "$PAIR001" || "PAIR" + f[1] != head)
+      return;
+    if (f[2] == "1") { // still working on it
+      deadline_ = now + kTimeout;
+      return;
+    }
+    accepted = f[2] == "0";
+  } else {
+    if (f.size() < 2 || f[0] != "$" + head)
+      return;
+    accepted = f[1] == "OK";
+    bool query = sent == head + ",R";
+    // a late answer to a write must not pass for the answer to a query
+    if (query && accepted && f.size() < 3)
+      return;
+    if (query && accepted && head == "PQTMCFGRCVRMODE") {
+      if (f[2] != "1") { // 2 = base station: no NMEA, RTCM output
+        note(Severity::Info, "the module is not in rover mode");
+        writes_.push_back("PQTMCFGRCVRMODE,W,1");
+      }
+    } else if (query && accepted && head == "PQTMCFGCNST") {
+      if (f.size() < 8)
+        return;
+      const zzssr::GnssSelection &g = settings_.systems;
+      const bool wanted[] = {g.gps, g.glonass, g.galileo, g.beidou, g.qzss};
+      std::string values;
+      bool differs = false;
+      for (int i = 0; i < 5; ++i) {
+        std::string v = wanted[i] ? "1" : "0";
+        differs = differs || f[2 + i] != v;
+        values += "," + v;
+      }
+      if (differs) // NavIC, the last value, stays as it is
+        writes_.push_back("PQTMCFGCNST,W" + values + "," + f[7]);
+      else
+        note(Severity::Info, "satellite systems are already as requested");
+    } else if (query && accepted && head == "PQTMCFGFIXRATE") {
+      std::string interval = std::to_string(1000 / settings_.positionRate);
+      fastRate_ = settings_.positionRate > 1 || std::atoi(f[2].c_str()) < 1000;
+      if (f[2] != interval)
+        writes_.push_back("PQTMCFGFIXRATE,W," + interval);
+      else
+        note(Severity::Info, "position rate is already as requested");
+    }
+  }
+  bool write = sent.find(",W,") != std::string::npos;
+  if (accepted) {
+    if (write)
+      ++accepted_;
+    if (sent.back() != 'R')
+      note(Severity::Info, "set: " + sent);
+    if (sent == "PAIR002")
+      engineOff_ = false;
+  } else {
+    ++info_.failedCommands;
+    std::string why = "rejected: " + sent;
+    if (sent == "PAIR023")
+      why = "restart refused: power cycle the module to apply the settings";
+    if (write)
+      refused_.insert(sent);
+    if (write && head == "PQTMCFGCNST")
+      why += " (the module takes only certain combinations of systems)";
+    note(Severity::Warning, why);
+  }
+  next(now);
 }
 
 /// Look at the assembled UBX frame: B5 62 class id length(2) payload ck(2).
@@ -293,6 +504,9 @@ void Setup::poll(double now) {
     if (attempts_ >= kAttempts && probe_ == Probe::Unicore) {
       probe_ = Probe::Ublox;
       attempts_ = 0;
+    } else if (attempts_ >= kAttempts && probe_ == Probe::Ublox) {
+      probe_ = Probe::Quectel;
+      attempts_ = 0;
     } else if (attempts_ >= kAttempts) {
       later(ReceiverInfo::Setup::Unknown,
             "receiver type not recognised, not configured", now);
@@ -305,7 +519,10 @@ void Setup::poll(double now) {
     detect(now);
     break;
   case ReceiverInfo::Setup::Configuring:
-    if (attempts_ < kAttempts)
+    // a rebooting module need not answer, and must not be rebooted twice
+    if (dialect_ == Dialect::Quectel && commands_.front() == "PAIR023")
+      next(now);
+    else if (attempts_ < kAttempts)
       command(now);
     else
       later(ReceiverInfo::Setup::Retrying, "no answer to: " + commands_.front(),

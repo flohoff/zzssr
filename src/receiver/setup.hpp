@@ -14,9 +14,24 @@
 /// retried: soon at first, then less often.
 ///
 /// Identification: Unicore receivers (UM980 and relatives) answer the ASCII
-/// command VERSIONA, u-blox receivers the binary poll UBX-MON-VER. Settings
-/// are implemented for Unicore only. Only volatile commands are used; nothing
-/// is ever saved in the receiver.
+/// command VERSIONA, u-blox receivers the binary poll UBX-MON-VER, Quectel
+/// modules (LC29H series) the sentence PQTMVERNO. Settings are implemented for
+/// Unicore and for the Quectel LC29H(BA, CA, DA, EA).
+///
+/// Unicore: volatile commands only, sent on every setup.
+///
+/// Quectel: these modules take their settings (rover mode, satellite systems,
+/// position rate) only after saving them and restarting. To spare the flash
+/// memory the current values are read first, and written only if they differ:
+///
+///     read ──> equal: done
+///       └────> write ──> [engine off] ──> save ──> [engine on] ──> reboot
+///
+/// The engine is switched off around saving if the rate is above 1 Hz, as the
+/// protocol specification demands. Saving happens at most once per run, so a
+/// module that does not take the values cannot be worn out. The reboot command
+/// PAIR023 is not in the specification; if it has no effect, the module needs a
+/// power cycle.
 
 #include "lib/logger.hpp"
 #include "lib/receiver_settings.hpp"
@@ -26,6 +41,7 @@
 #include <deque>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,12 +76,16 @@ public:
 
   const zzssr::ReceiverInfo &info() const { return info_; }
 
+  /// The sentence "$body*checksum".
+  static std::string sentence(const std::string &body);
+
   /// The Unicore commands that realise the settings, in sending order.
   static std::vector<std::string>
   unicoreCommands(const zzssr::ReceiverSettings &settings);
 
 private:
-  enum class Probe { Unicore, Ublox };
+  enum class Probe { Unicore, Ublox, Quectel };
+  enum class Dialect { Unicore, Quectel };
 
   void note(zzssr::Severity severity, const std::string &text);
   void send(const std::string &line);
@@ -80,6 +100,11 @@ private:
   void later(zzssr::ReceiverInfo::Setup state, const std::string &why,
              double now);
   void detect(double now);
+  void startQuectel(double now);
+  void quectelReply(const std::vector<std::string> &fields, double now);
+  /// Called when the queries are answered: queue what has to be changed.
+  void planQuectelWrites();
+  void planQuectelSave();
 
   zzssr::ReceiverSettings settings_;
   zzssr::Logger &logger_;
@@ -91,8 +116,16 @@ private:
   int failures_ = 0; ///< setups given up since the last restart()
   double deadline_ = 0;
   std::deque<std::string> commands_; ///< still to be sent, front one in flight
-  std::string line_;                 ///< text line being assembled
-  std::vector<uint8_t> frame_;       ///< UBX frame being assembled
+  Dialect dialect_ = Dialect::Unicore;
+  // Quectel: what the queries found to be different
+  std::vector<std::string> writes_;
+  bool fastRate_ = false;  ///< current or wanted rate above 1 Hz
+  bool engineOff_ = false; ///< the GNSS engine has been switched off
+  bool saved_ = false;     ///< settings were saved once; survives restart()
+  int accepted_ = 0;       ///< writes the module took, to be saved
+  std::set<std::string> refused_; ///< writes it refused; survives restart()
+  std::string line_;              ///< text line being assembled
+  std::vector<uint8_t> frame_;    ///< UBX frame being assembled
 };
 
 } // namespace receiver

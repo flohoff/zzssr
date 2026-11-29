@@ -224,13 +224,219 @@ TEST_CASE("a u-blox receiver is identified", "[receiver]") {
   CHECK(d.log.has("not supported yet"));
 }
 
+namespace {
+
+std::string nmea(const std::string &body) {
+  return Setup::sentence(body) + "\r\n";
+}
+
+/// Bring a setup to the point where the module has identified itself and, for
+/// an RTK variant, reported the receiver mode (empty: leave that unanswered).
+void quectel(Device &d, double &now, const std::string &version,
+             const std::string &mode = "1") {
+  d.setup.restart(now);
+  for (int i = 0; i < 2 * Setup::kAttempts; ++i)
+    d.setup.poll(now += 1);
+  REQUIRE(d.sent.back() == "$PQTMVERNO*58\r\n");
+  d.says(nmea("PQTMVERNO," + version + ",2024/01/02,10:00:00"), now);
+  if (!mode.empty() && d.sent.back() == nmea("PQTMCFGRCVRMODE,R"))
+    d.says(nmea("PQTMCFGRCVRMODE,OK," + mode), now);
+}
+
+/// Answer the command in flight, which must be `command`.
+void reply(Device &d, double now, const std::string &command,
+           const std::string &answer) {
+  REQUIRE(d.sent.back() == nmea(command));
+  d.says(nmea(answer), now);
+}
+
+ReceiverSettings quectelSettings() {
+  ReceiverSettings s;
+  s.positionRate = 10;
+  s.selectSystems = true;
+  s.systems = {true, false, true, true, true};
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("sentences carry their checksum", "[receiver]") {
+  // examples of the protocol specification
+  CHECK(Setup::sentence("PQTMVERNO") == "$PQTMVERNO*58");
+  CHECK(Setup::sentence("PQTMSAVEPAR") == "$PQTMSAVEPAR*5A");
+  CHECK(Setup::sentence("PQTMCFGCNST,R") == "$PQTMCFGCNST,R*2E");
+  CHECK(Setup::sentence("PQTMCFGFIXRATE,W,1000") ==
+        "$PQTMCFGFIXRATE,W,1000*59");
+}
+
+TEST_CASE("a Quectel receiver is identified", "[receiver]") {
+  Device d;
+  double now = 0;
+  d.setup.restart(0);
+  for (int i = 0; i < 2 * Setup::kAttempts; ++i)
+    d.setup.poll(now += 1);
+  d.says("$PQTMVERNO,LC29HEANR11A03S,2022/11/04,16:39:48*00\r\n", now);
+  d.says(nmea("PQTMVERNO,ERROR,1"), now);
+  CHECK(d.state() == State::Detecting); // wrong checksum and error reply
+  d.says(nmea("PQTMVERNO,LC29HEANR11A03S,2022/11/04,16:39:48"), now);
+  // without requested settings only the rover mode is looked at
+  reply(d, now, "PQTMCFGRCVRMODE,R", "PQTMCFGRCVRMODE,OK,1");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().vendor == "Quectel");
+  CHECK(d.setup.info().model == "LC29H(EA)");
+  CHECK(d.setup.info().firmware == "LC29HEANR11A03S (2022/11/04)");
+  CHECK(d.log.has("detected Quectel LC29H(EA)"));
+  CHECK(d.sent.size() == 2 * Setup::kAttempts + 2);
+}
+
+TEST_CASE("an LC29H(AA) is not configured", "[receiver]") {
+  Device d(quectelSettings());
+  double now = 0;
+  quectel(d, now, "LC29HAANR01A04S");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.log.has("not supported yet"));
+  CHECK(d.sent.size() == 2 * Setup::kAttempts + 1);
+}
+
+TEST_CASE("a module in base station mode is made a rover", "[receiver]") {
+  Device d;
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S", "2");
+  reply(d, now, "PQTMCFGRCVRMODE,W,1", "PQTMCFGRCVRMODE,OK");
+  reply(d, now, "PQTMSAVEPAR", "PQTMSAVEPAR,OK");
+  reply(d, now, "PAIR023", "PAIR001,023,0");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.log.has("not in rover mode"));
+  CHECK(d.setup.info().failedCommands == 0);
+}
+
+TEST_CASE("Quectel settings are saved only if they differ", "[receiver]") {
+  Device d(quectelSettings());
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S");
+  CHECK(d.state() == State::Configuring);
+  reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,OK,1,0,1,1,1,0");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,100");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.log.has("already as requested"));
+  for (const auto &c : d.sent) {
+    CHECK(c.find("SAVE") == std::string::npos);
+    CHECK(c.find(",W,") == std::string::npos);
+  }
+}
+
+TEST_CASE("Quectel settings are written, saved and applied", "[receiver]") {
+  Device d(quectelSettings());
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S");
+  reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,OK,1,1,1,1,1,0");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,1000");
+  reply(d, now, "PQTMCFGCNST,W,1,0,1,1,1,0", "PQTMCFGCNST,OK");
+  reply(d, now, "PQTMCFGFIXRATE,W,100", "PQTMCFGFIXRATE,OK");
+  reply(d, now, "PAIR382,1", "PAIR001,382,0");
+  reply(d, now, "PAIR003", "PAIR001,003,0");
+  reply(d, now, "PQTMSAVEPAR", "PQTMSAVEPAR,OK");
+  reply(d, now, "PAIR002", "PAIR001,002,1"); // working on it
+  CHECK(d.sent.back() == nmea("PAIR002"));
+  d.says(nmea("PAIR001,002,0"), now);
+  REQUIRE(d.sent.back() == nmea("PAIR023"));
+  size_t sent = d.sent.size();
+  d.setup.poll(now += Setup::kTimeout); // it reboots without answering
+  CHECK(d.state() == State::Ready);
+  CHECK(d.sent.size() == sent);
+  CHECK(d.setup.info().failedCommands == 0);
+  CHECK(d.log.has("saving the settings in the module"));
+
+  // after the reboot the module has the values: nothing is written
+  d.sent.clear();
+  quectel(d, now, "LC29HEANR11A03S");
+  reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,OK,1,0,1,1,1,0");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,100");
+  CHECK(d.state() == State::Ready);
+
+  // a module that lost them is not written a second time
+  d.sent.clear();
+  quectel(d, now, "LC29HEANR11A03S");
+  reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,OK,1,1,1,1,1,0");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,100");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().failedCommands == 1);
+  CHECK(d.log.has("not saving again"));
+  for (const auto &c : d.sent)
+    CHECK(c.find("SAVE") == std::string::npos);
+}
+
+TEST_CASE("slow Quectel settings leave the engine running", "[receiver]") {
+  ReceiverSettings s;
+  s.positionRate = 1;
+  Device d(s);
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,2000");
+  reply(d, now, "PQTMCFGFIXRATE,W,1000", "PQTMCFGFIXRATE,OK");
+  reply(d, now, "PQTMSAVEPAR", "PQTMSAVEPAR,OK");
+  reply(d, now, "PAIR023", "PAIR001,023,3"); // not supported
+  CHECK(d.state() == State::Ready);
+  CHECK(d.log.has("power cycle the module"));
+}
+
+TEST_CASE("a failing Quectel setup switches the engine on again",
+          "[receiver]") {
+  Device d(quectelSettings());
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S");
+  reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,ERROR,1");
+  reply(d, now, "PQTMCFGFIXRATE,R", "PQTMCFGFIXRATE,OK,1000");
+  reply(d, now, "PQTMCFGFIXRATE,W,100", "PQTMCFGFIXRATE,OK");
+  reply(d, now, "PAIR382,1", "PAIR001,382,0");
+  reply(d, now, "PAIR003", "PAIR001,003,0");
+  for (int i = 0; i < Setup::kAttempts; ++i) // saving stays unanswered
+    d.setup.poll(now += Setup::kTimeout);
+  CHECK(d.state() == State::Retrying);
+  CHECK(d.sent.back() == nmea("PAIR002"));
+}
+
+TEST_CASE("nothing is saved if the module refuses every change", "[receiver]") {
+  ReceiverSettings s;
+  s.selectSystems = true;
+  s.systems = {true, true, true, true, false};
+  Device d(s);
+  double now = 0;
+  for (int connection = 0; connection < 2; ++connection) {
+    d.sent.clear();
+    quectel(d, now, "LC29HEANR11A03S_RSA");
+    reply(d, now, "PQTMCFGCNST,R", "PQTMCFGCNST,OK,1,1,1,1,1,0");
+    if (connection == 0) {
+      reply(d, now, "PQTMCFGCNST,W,1,1,1,1,0,0", "PQTMCFGCNST,ERROR,1");
+      CHECK(d.log.has("only certain combinations"));
+    }
+    CHECK(d.state() == State::Ready);
+    CHECK(d.setup.info().failedCommands == 1);
+    for (const auto &c : d.sent)
+      for (const char *forbidden : {"SAVE", "PAIR003", "PAIR023"})
+        CHECK(c.find(forbidden) == std::string::npos);
+  }
+  CHECK(d.log.has("refused before, not sent again"));
+}
+
+TEST_CASE("Quectel modules stop at 10 Hz", "[receiver]") {
+  ReceiverSettings s;
+  s.positionRate = 20;
+  Device d(s);
+  double now = 0;
+  quectel(d, now, "LC29HEANR11A03S");
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().failedCommands == 1);
+  CHECK(d.log.has("at most 10 Hz"));
+}
+
 TEST_CASE("an unknown receiver is asked again, less and less often",
           "[receiver]") {
   Device d;
   d.setup.restart(0);
   double now = 0;
   auto fail = [&] {
-    for (int i = 0; i < 2 * Setup::kAttempts; ++i)
+    for (int i = 0; i < 3 * Setup::kAttempts; ++i)
       d.setup.poll(now += Setup::kTimeout);
     REQUIRE(d.state() == State::Unknown);
   };
