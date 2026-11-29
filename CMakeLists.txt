@@ -91,7 +91,7 @@ target_include_directories(zzssr PUBLIC src)
 # The Linux program around it.
 # (the target needs a name of its own: "zzssr" is the library)
 add_executable(zzssr_program src/app/console.cpp src/app/links.cpp
-                             src/app/main.cpp)
+                             src/app/main.cpp src/app/recorder.cpp)
 set_target_properties(zzssr_program PROPERTIES OUTPUT_NAME zzssr)
 target_link_libraries(zzssr_program zzssr)
 
@@ -118,6 +118,7 @@ if(Catch2_FOUND)
     tests/test_engine.cpp
     src/app/console.cpp
     src/app/links.cpp
+    src/app/recorder.cpp
     tests/test_ephemeris.cpp
     tests/test_frame.cpp
     tests/test_grid.cpp

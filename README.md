@@ -42,6 +42,14 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
 
 The receiver must already send GGA, or `--rate` must be given.
 
+## Recording
+
+    build/zzssr ... --record run.rec
+
+- Both inputs as received, time stamped; never overwrites a file.
+- About 10-25 MB per hour; contains your position.
+- `tools/unrec dab run.rec >dab.rtcm`, `tools/unrec rover run.rec >rover.nmea`.
+
 ## Library
 
 Target `zzssr`, headers in `src/lib`: `engine.hpp`, `state.hpp`, `logger.hpp`.

@@ -2,6 +2,7 @@
 
 #include "app/console.hpp"
 #include "app/links.hpp"
+#include "app/recorder.hpp"
 #include "lib/engine.hpp"
 #include "support_eph.hpp"
 
@@ -364,4 +365,37 @@ TEST_CASE("receiver link addresses and failures", "[app]") {
   CHECK_FALSE(missing.send(&byte, 1));
   app::ReceiverLink file("/dev/null", 115200);
   CHECK(file.open().find("not a serial") != std::string::npos);
+}
+
+TEST_CASE("recording the input streams", "[app]") {
+  std::string dir = temporaryDirectory(), path = dir + "/run.rec";
+  const uint8_t binary[] = {0xD3, 0x00, '\n', 0xFF};
+  {
+    app::Recorder none;
+    CHECK_FALSE(none.active());
+    CHECK(none.write("dab", 1, binary, 4)); // nothing to do, no failure
+
+    app::Recorder r;
+    r.open(path);
+    CHECK(r.active());
+    CHECK(r.write("dab", 1700000000.5, binary, 4));
+    CHECK(r.write("rover", 1700000001, binary, 0)); // empty: no record
+    const uint8_t text[] = {'$', 'G'};
+    CHECK(r.write("rover", 1700000001.25, text, 2));
+    // visible at once, without closing
+    std::ifstream in(path, std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(in)), {});
+    CHECK(content ==
+          std::string("1700000000.500000 dab 4\n\xD3\x00\n\xFF", 28) +
+              "1700000001.250000 rover 2\n$G");
+    CHECK(r.bytes() == content.size());
+  }
+  app::Recorder again;
+  CHECK_THROWS(again.open(path)); // never overwritten
+  CHECK_THROWS(again.open(dir + "/missing/run.rec"));
+  CHECK_FALSE(again.active());
+  std::ifstream kept(path);
+  CHECK(kept.peek() == '1');
+  unlink(path.c_str());
+  rmdir(dir.c_str());
 }

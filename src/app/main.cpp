@@ -9,6 +9,7 @@
 
 #include "app/console.hpp"
 #include "app/links.hpp"
+#include "app/recorder.hpp"
 #include "lib/engine.hpp"
 
 #include <algorithm>
@@ -40,10 +41,18 @@ const char *const kUsage =
   --elevation DEG      lowest satellite elevation [3]
   --log-level LEVEL    debug, info, warning or error [info]
   --log-file FILE      append the log to FILE instead of stderr
+  --record FILE        record both input streams into a new file
   --status SECONDS     interval of the state report, 0 = never [10]
 )";
 
 volatile std::sig_atomic_t stop = 0;
+
+/// Wall clock time for recordings [s since 1970].
+double wallClock() {
+  return std::chrono::duration<double>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
 
 double monotonic() {
   return std::chrono::duration<double>(
@@ -59,7 +68,7 @@ struct Options {
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
   zzssr::Severity level = zzssr::Severity::Info;
-  std::string logFile;
+  std::string logFile, record;
   double status = 10;
 };
 
@@ -88,6 +97,7 @@ std::optional<Options> parse(int argc, char **argv) {
                                  {"log-level", required_argument, nullptr, 'l'},
                                  {"log-file", required_argument, nullptr, 'f'},
                                  {"status", required_argument, nullptr, 's'},
+                                 {"record", required_argument, nullptr, 'w'},
                                  {"help", no_argument, nullptr, 'h'},
                                  {nullptr, 0, nullptr, 0}};
   Options o;
@@ -153,6 +163,9 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'f':
       o.logFile = optarg;
       break;
+    case 'w':
+      o.record = optarg;
+      break;
     case 's':
       o.status = *v;
       break;
@@ -199,6 +212,15 @@ int run(const Options &o, app::StreamLogger &log) {
     dropping = dropped;
   });
   app::UnixListener dab(o.dab);
+  app::Recorder recorder;
+  if (!o.record.empty()) {
+    recorder.open(o.record);
+    log.log(Severity::Info, "record", "recording input to " + o.record);
+  }
+  auto record = [&](const char *stream, const uint8_t *data, size_t size) {
+    if (!recorder.write(stream, wallClock(), data, size))
+      log.log(Severity::Error, "record", "writing failed, recording stopped");
+  };
   log.log(Severity::Info, "dab", "waiting for wradio on " + o.dab);
   if (!o.send)
     log.log(Severity::Warning, "receiver", "--no-send: nothing is written");
@@ -234,6 +256,7 @@ int run(const Options &o, app::StreamLogger &log) {
 
     if (watch[1].revents) {
       size_t n = dab.read(buffer, sizeof buffer);
+      record("dab", buffer, n);
       engine.correctionInput(buffer, n, now);
       if (dab.clientFd() < 0)
         log.log(Severity::Warning, "dab", "wradio disconnected");
@@ -244,6 +267,7 @@ int run(const Options &o, app::StreamLogger &log) {
       receiver.flush();
     if (watch[2].revents & (POLLIN | POLLERR | POLLHUP)) {
       size_t n = receiver.read(buffer, sizeof buffer);
+      record("rover", buffer, n);
       engine.receiverInput(buffer, n, now);
       if (receiver.fd() < 0) {
         log.log(Severity::Warning, "receiver", "connection lost");
@@ -255,6 +279,9 @@ int run(const Options &o, app::StreamLogger &log) {
     if (o.status > 0 && now >= report) {
       for (const std::string &line : app::describe(engine.state(now)))
         log.log(Severity::Info, "status", line);
+      if (recorder.active())
+        log.log(Severity::Info, "status",
+                "recorded  " + std::to_string(recorder.bytes()) + " bytes");
       report = now + o.status;
     }
   }
