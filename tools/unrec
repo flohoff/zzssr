@@ -1,0 +1,14 @@
+#!/usr/bin/perl
+# Extract the raw bytes of one stream from a recording.
+use strict;
+use warnings;
+
+my $name = shift or die "usage: unrec stream [recording] >out\n";
+binmode STDIN;
+binmode STDOUT;
+open(STDIN, '<:raw', $ARGV[0]) or die "$ARGV[0]: $!\n" if @ARGV;
+while (defined(my $head = <STDIN>)) {
+	my ($s, $len) = $head =~ /^[\d.]+ (\w+) (\d+)$/ or die "bad record\n";
+	last unless (read(STDIN, my $data, $len) // 0) == $len;
+	print $data if $s eq $name;
+}

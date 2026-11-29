@@ -1,0 +1,50 @@
+#!/bin/bash
+# Run the reference converter on a recording; keeps RTCM output and debug log.
+set -e
+
+if [ $# -lt 2 ]; then
+	echo "usage: refrun recording outdir [reference options]" >&2
+	echo "env: REF_BIN=reference converter (required)" >&2
+	echo "     DATA=dir with igs20.atx, etrf_adv-itrf.dat (required)" >&2
+	echo "     PORT=first of three ports [2201]" >&2
+	echo "     REPLAY_OPTS, e.g. --no-wait for the 2026 version" >&2
+	exit 2
+fi
+
+TOOLS=$(dirname "$(readlink -f "$0")")
+REC=$(readlink -f "$1")
+OUT=$2
+shift 2
+P1=${PORT:-2201}
+P2=$((P1 + 1))
+P3=$((P1 + 2))
+REF=$(readlink -f "${REF_BIN:?not set}")
+DATA=$(readlink -f "${DATA:?not set}")
+
+mkdir -p "$OUT/meta"
+cd "$OUT"
+
+"$TOOLS/replay" --ntrip=$P1 --gga=$P2 $REPLAY_OPTS "$REC" 2>replay.log &
+REPLAY=$!
+trap 'kill $REPLAY $REFPID 2>/dev/null || true' EXIT
+timeout 1 tail -f /dev/null || true
+
+TZ=UTC "$REF" -nognip -n=SSRZ \
+	-zid=ref -z=127.0.0.1:$P1 -N=dab,u:p \
+	-eph=127.0.0.1:$P1 -NE=dab,u:p \
+	-i=127.0.0.1:$P2 \
+	-oss=$P3 -ont -rtcmmsm \
+	-atx_sv="$DATA/igs20.atx" \
+	-datumdef="$DATA/etrf_adv-itrf.dat" -ssrdatum=ITRF20 -refdatum=ETRF_R2025 \
+	-meta="$PWD/meta" +dLE -debug=6245 "$@" </dev/null >ref.log 2>&1 &
+REFPID=$!
+timeout 2 tail -f /dev/null || true
+
+"$TOOLS/record" out.rec out=ntrip://127.0.0.1:$P3/ref 2>out.log &
+RECORD=$!
+
+wait $REPLAY
+kill $REFPID
+wait $RECORD || true
+"$TOOLS/unrec" out out.rec >out.rtcm
+ls -l out.rtcm ref.log

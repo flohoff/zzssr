@@ -1,0 +1,88 @@
+#pragma once
+/// \file
+/// The program's connections to the two receivers. All descriptors are non
+/// blocking and meant to be watched with poll(); nothing here knows about the
+/// data that passes through.
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace app {
+
+/// A file descriptor that is closed with its owner.
+class Descriptor {
+public:
+  Descriptor() = default;
+  ~Descriptor() { reset(); }
+  Descriptor(const Descriptor &) = delete;
+  Descriptor &operator=(const Descriptor &) = delete;
+
+  int get() const { return fd_; }
+  bool open() const { return fd_ >= 0; }
+  /// Close, then own `fd`.
+  void reset(int fd = -1);
+
+private:
+  int fd_ = -1;
+};
+
+/// A listening unix stream socket for one sender at a time; wradio connects to
+/// it ("wradio -u path") and reconnects by itself. A new connection replaces
+/// the previous one.
+class UnixListener {
+public:
+  /// Create the socket. A stale socket file is replaced; throws
+  /// std::runtime_error if the path is in use or cannot be created.
+  explicit UnixListener(const std::string &path);
+  /// Removes the socket file.
+  ~UnixListener();
+
+  int listenFd() const { return server_.get(); }
+  /// The connected sender, or -1.
+  int clientFd() const { return client_.get(); }
+
+  /// Call when listenFd() is readable. \return true if a sender connected
+  bool accept();
+  /// Call when clientFd() is readable.
+  /// \return bytes read; 0 if the sender is gone (or nothing was there)
+  size_t read(uint8_t *data, size_t size);
+
+private:
+  std::string path_;
+  Descriptor server_, client_;
+};
+
+/// The GNSS receiver: a serial device, or "tcp:host:port" for a receiver
+/// behind a network serial server. Reopened after failures.
+class ReceiverLink {
+public:
+  /// \param address  device path or tcp:host:port
+  /// \param baud     serial speed; ignored for TCP
+  /// Throws std::runtime_error for an unusable address or speed.
+  ReceiverLink(const std::string &address, int baud);
+
+  int fd() const { return fd_.get(); }
+  /// Whether data waits to be written, i.e. poll() should watch for POLLOUT.
+  bool writePending() const { return !pending_.empty(); }
+
+  /// Try to open if closed. \return an error text, empty on success
+  std::string open();
+  /// \return bytes read; closes the link on end of file or error
+  size_t read(uint8_t *data, size_t size);
+  /// Queue and send. Data is dropped as a whole if the link is closed or has
+  /// fallen behind: late corrections are worth nothing.
+  /// \return false if dropped
+  bool send(const uint8_t *data, size_t size);
+  /// Write queued data; call when fd() is writable.
+  void flush();
+
+private:
+  std::string address_, host_, port_;
+  int baud_;
+  Descriptor fd_;
+  std::vector<uint8_t> pending_;
+};
+
+} // namespace app

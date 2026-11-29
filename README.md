@@ -1,0 +1,103 @@
+# zzssr
+
+Open SSRZ to RTCM observation converter: library and Linux program.
+GPS and Galileo.
+
+No vendor code, no disassembly: SSRZ spec and black-box comparison only.
+
+## Build
+
+    cmake -S . -B build && cmake --build build && ctest --test-dir build
+
+Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
+The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
+
+## Run
+
+    build/zzssr --antex igs20.atx --datum etrf_adv-itrf.dat
+    wradio -u /sapos/dab
+
+`/sapos` must exist and be writable (or use `--dab`).
+`--help` lists the options: receiver, logging, status interval, `--no-send`.
+The receiver must already send GGA; its settings are not changed.
+
+## Library
+
+Target `zzssr`, headers in `src/lib`: `engine.hpp`, `state.hpp`, `logger.hpp`.
+No files, sockets, threads or clocks inside.
+
+- `correctionInput()`: RTCM bytes from DAB.
+- `receiverInput()`: bytes from the receiver (GGA).
+- `Output` callback: RTCM for the receiver.
+- `state()`: stage, input health, SSR completeness, satellites, position.
+- `Logger`: all messages, by severity.
+
+`src/app` is the Linux program around it.
+
+## Tools
+
+    tools/record -t 2400 s.rec dab=unix:/sapos/dab rover=serial:/dev/ttyUSB0
+    wradio -u /sapos/dab            # after record is listening
+    tools/unrec dab s.rec >dab.rtcm
+    build/ssrzdump dab.rtcm         # decode statistics
+    build/ssrzdump -v dab.rtcm      # all decoded values
+    tools/replay s.rec
+    tools/refrun s.rec outdir       # reference converter on a recording (qemu)
+
+DAB carries SSRZ and ephemeris (1019, 1020, 1042, 1046).
+
+## Reference comparison
+
+The reference converter is the vendor's program, used as a black box.
+
+    cmake -S . -B build -DSSI_REF=dir   # dir: stream.rtcm, ref.log
+    build/ssicompare stream.rtcm ref.log
+
+`ref.log` comes from `tools/refrun`, `stream.rtcm` from `tools/unrec dab`.
+
+## Observations and RTCM
+
+`src/eph`, `src/osr`, `src/convert`, `src/rtcm`: GPS and Galileo.
+Output: 1006, 1008, 1033, 1074, 1094.
+
+    build/obscompare s.rec out.rtcm etrf_adv-itrf.dat igs20.atx -s 120
+
+Against the 2025-03-27 version, after start-up: phase within 5 mm, code within 4 cm.
+Against the 2026-06-03 version, from the first epoch: the same limits.
+
+Use a current `igs20.atx`; an older one differs by up to 2 cm (G21).
+
+`tools/refrun` needs `REF_BIN` (the program) and `DATA` (antenna and datum files).
+The 2026 version also needs `REPLAY_OPTS=--no-wait` and the option `-nv=1`.
+
+Reference behaviour, found by black box comparison:
+
+- 1006 = first GGA moved 100 m north; observations are computed for that
+  position transformed to ITRF20, including the solid tide.
+- Log lines use the untransformed position.
+- Satellite antenna: carrier phase only; offset relative to L1/E1 plus the
+  variation of the signal's frequency.
+- Satellites without values on the nearest grid are dropped.
+- New corrections are used about 6 s into their interval.
+- Global VTEC order: cosine terms by order then degree, then sine terms.
+- Gridded values: nearest grid only, plane fit, weights 1/d^3.
+- Wet delay uses Tetens saturation pressure, not the spec humidity table.
+- Geoid: 10 degree grid.
+- Troposphere mapping improvement is not applied.
+- Wind-up: orbit fixed satellite attitude, textbook sign inverted.
+
+Known differences: gridded ionosphere up to 0.4 mm on some low satellites.
+
+## SSRZ decoder
+
+`src/ssrz`: ZM001-ZM007, 009-013, 024, in the metadata variants SAPOS sends.
+Missing: ZM008 (QIX), satellite dependent global ionosphere.
+ZM001/003/005 stay pending if the ZM002 of their interval was lost.
+
+Where real data differs from spec v1.1.3:
+
+- All bit masks are sent lowest bit first.
+- Code biases are ordered by GNSS, signal, satellite.
+- Grid resolution exponent is PC(2,0), not PC(2,1,0).
+- ZM024 type code is `11 111 1101`.
+- Troposphere mapping parameter count is inferred as (h+1)(v+1).

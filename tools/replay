@@ -1,0 +1,136 @@
+#!/usr/bin/perl
+# Replay a recording: NTRIP server for streams, plain TCP for GGA+ZDA.
+use strict;
+use warnings;
+use Getopt::Long;
+use IO::Select;
+use IO::Socket::INET;
+use POSIX qw(strftime);
+use Time::HiRes qw(time);
+
+my $usage = <<'EOF';
+usage: replay [options] recording
+  --ntrip=port     NTRIP port, mountpoint = stream name [2201]
+  --gga=port       GGA+ZDA port [2202]
+  --rover=name     stream containing NMEA [rover]
+  --streams=a,b    streams to wait for and serve [dab]
+  --speed=x        playback speed [1]
+  --no-wait        start once the rover client connects
+EOF
+
+my %opt = (ntrip => 2201, gga => 2202, rover => 'rover', streams => 'dab', speed => 1);
+GetOptions(\%opt, 'ntrip=i', 'gga=i', 'rover=s', 'streams=s', 'speed=f', 'no-wait') or die $usage;
+my $file = shift or die $usage;
+open(my $in, '<:raw', $file) or die "$file: $!\n";
+$SIG{PIPE} = 'IGNORE';
+
+sub listener {
+	my ($port) = @_;
+	return IO::Socket::INET->new(LocalPort => $port, Listen => 5, ReuseAddr => 1)
+	    || die "listen $port: $!\n";
+}
+
+my $ntrip = listener($opt{ntrip});
+my $gga = listener($opt{gga});
+my $sel = IO::Select->new($ntrip, $gga);
+my (%client, %pending);
+my %want = map { $_ => 1 } split(/,/, $opt{streams}), $opt{rover};
+
+sub handle_io {
+	my ($timeout) = @_;
+	for my $sock ($sel->can_read($timeout)) {
+		if ($sock == $ntrip) {
+			my $c = $ntrip->accept or next;
+			$pending{$c} = '';
+			$sel->add($c);
+		} elsif ($sock == $gga) {
+			my $c = $gga->accept or next;
+			push @{$client{$opt{rover}}}, $c;
+			$sel->add($c);
+			warn "client: $opt{rover}\n";
+		} else {
+			my $n = sysread($sock, my $data, 4096);
+			if (!$n) {
+				drop($sock);
+				next;
+			}
+			next unless exists $pending{$sock};
+			$pending{$sock} .= $data;
+			next unless $pending{$sock} =~ /\r?\n\r?\n/;
+			my ($mp) = delete($pending{$sock}) =~ m{^GET /(\w+)};
+			if (defined $mp && $want{$mp} && $mp ne $opt{rover}) {
+				syswrite($sock, "ICY 200 OK\r\n\r\n");
+				push @{$client{$mp}}, $sock;
+				warn "client: $mp\n";
+			} else {
+				warn "unknown mountpoint\n";
+				drop($sock);
+			}
+		}
+	}
+}
+
+sub drop {
+	my ($sock) = @_;
+	delete $pending{$sock};
+	@$_ = grep { $_ != $sock } @$_ for values %client;
+	$sel->remove($sock);
+	close($sock);
+}
+
+sub send_all {
+	my ($name, $data) = @_;
+	for my $c (@{$client{$name} // []}) {
+		drop($c) unless defined syswrite($c, $data);
+	}
+}
+
+# ZDA with the date taken from the record time nearest to the GGA time.
+sub zda {
+	my ($stamp, $hms) = @_;
+	my ($h, $m, $s) = $hms =~ /^(\d\d)(\d\d)(\d\d(?:\.\d+)?)$/ or return '';
+	my $delta = $h * 3600 + $m * 60 + $s - ($stamp - int($stamp / 86400) * 86400);
+	$delta += 86400 if $delta < -43200;
+	$delta -= 86400 if $delta > 43200;
+	my $body = "GPZDA,$hms," . strftime("%d,%m,%Y", gmtime(int($stamp + $delta + 0.5))) . ",00,00";
+	my $sum = 0;
+	$sum ^= ord for split //, $body;
+	return sprintf("\$%s*%02X\r\n", $body, $sum);
+}
+
+my $nmea = '';
+
+# Forward whole-second GGA only; the reference converter loses sync above 1 Hz.
+sub send_rover {
+	my ($stamp, $data) = @_;
+	$nmea .= $data;
+	while ($nmea =~ /(\$G[A-Z]GGA,(\d{6}(?:\.0+)?),[^\r\n\$]*\*[0-9A-F]{2})\r?\n/) {
+		my ($line, $hms) = ($1, $2);
+		$nmea = substr($nmea, $+[0]);
+		send_all($opt{rover}, zda($stamp, $hms) . "$line\r\n");
+	}
+	$nmea = substr($nmea, -256) if length($nmea) > 4096;
+}
+
+warn "waiting for clients: ", join(' ', sort keys %want), "\n";
+# the newer reference version connects to its inputs only after the first GGA
+my @first = $opt{'no-wait'} ? ($opt{rover}) : keys %want;
+handle_io(1) while grep { !@{$client{$_} // []} } @first;
+
+my ($t0, $start);
+while (defined(my $head = <$in>)) {
+	my ($stamp, $name, $len) = $head =~ /^([\d.]+) (\w+) (\d+)$/ or die "bad record\n";
+	last unless (read($in, my $data, $len) // 0) == $len;
+	($t0, $start) = ($stamp, time) unless defined $t0;
+	my $due = $start + ($stamp - $t0) / $opt{speed};
+	while ((my $wait = $due - time) > 0) {
+		handle_io($wait);
+	}
+	handle_io(0);
+	if ($name eq $opt{rover}) {
+		send_rover($stamp, $data);
+	} elsif ($want{$name}) {
+		send_all($name, $data);
+	}
+}
+warn "end of recording\n";

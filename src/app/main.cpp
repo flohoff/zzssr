@@ -1,0 +1,263 @@
+/// \file
+/// zzssr: connects a DAB receiver and a GNSS receiver to the library.
+///
+/// wradio delivers the correction stream through a unix socket, the GNSS
+/// receiver hangs on a serial port. One thread waits for both with poll(),
+/// hands the data to the engine and writes the engine's corrections back to
+/// the receiver. Everything platform specific lives in this directory; the
+/// library knows none of it.
+
+#include "app/console.hpp"
+#include "app/links.hpp"
+#include "lib/engine.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdlib>
+#include <fstream>
+
+#include <getopt.h>
+#include <poll.h>
+
+namespace {
+
+const char *const kUsage =
+    R"(usage: zzssr --antex FILE --datum FILE [options]
+  --dab PATH           unix socket wradio connects to [/sapos/dab]
+  --receiver ADDRESS   serial device or tcp:host:port [/dev/ttyUSB0]
+  --baud N             serial speed [115200]
+  --no-send            do not write corrections to the receiver
+  --antex FILE         satellite antennas (igs20.atx)
+  --datum FILE         datum definitions (etrf_adv-itrf.dat)
+  --ssr-datum NAME     frame of the corrections [ITRF20]
+  --ref-datum NAME     frame of the positions [ETRF_R2025]
+  --elevation DEG      lowest satellite elevation [3]
+  --log-level LEVEL    debug, info, warning or error [info]
+  --log-file FILE      append the log to FILE instead of stderr
+  --status SECONDS     interval of the state report, 0 = never [10]
+)";
+
+volatile std::sig_atomic_t stop = 0;
+
+double monotonic() {
+  return std::chrono::duration<double>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+struct Options {
+  std::string dab = "/sapos/dab", receiver = "/dev/ttyUSB0";
+  int baud = 115200;
+  bool send = true;
+  std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
+  double elevation = 3;
+  zzssr::Severity level = zzssr::Severity::Info;
+  std::string logFile;
+  double status = 10;
+};
+
+/// A number that uses the whole text.
+std::optional<double> number(const char *text) {
+  char *end = nullptr;
+  double v = std::strtod(text, &end);
+  if (end == text || *end || !std::isfinite(v))
+    return std::nullopt;
+  return v;
+}
+
+std::optional<Options> parse(int argc, char **argv) {
+  static const option names[] = {{"dab", required_argument, nullptr, 'd'},
+                                 {"receiver", required_argument, nullptr, 'r'},
+                                 {"baud", required_argument, nullptr, 'b'},
+                                 {"no-send", no_argument, nullptr, 'n'},
+                                 {"antex", required_argument, nullptr, 'a'},
+                                 {"datum", required_argument, nullptr, 'D'},
+                                 {"ssr-datum", required_argument, nullptr, 'S'},
+                                 {"ref-datum", required_argument, nullptr, 'R'},
+                                 {"elevation", required_argument, nullptr, 'e'},
+                                 {"log-level", required_argument, nullptr, 'l'},
+                                 {"log-file", required_argument, nullptr, 'f'},
+                                 {"status", required_argument, nullptr, 's'},
+                                 {"help", no_argument, nullptr, 'h'},
+                                 {nullptr, 0, nullptr, 0}};
+  Options o;
+  int c;
+  while ((c = getopt_long(argc, argv, "h", names, nullptr)) != -1) {
+    std::optional<double> v;
+    if (c == 'b' || c == 'e' || c == 's') {
+      v = number(optarg);
+      if (!v || *v < 0)
+        return std::nullopt;
+    }
+    switch (c) {
+    case 'd':
+      o.dab = optarg;
+      break;
+    case 'r':
+      o.receiver = optarg;
+      break;
+    case 'b':
+      o.baud = static_cast<int>(*v);
+      break;
+    case 'n':
+      o.send = false;
+      break;
+    case 'a':
+      o.antex = optarg;
+      break;
+    case 'D':
+      o.datum = optarg;
+      break;
+    case 'S':
+      o.ssrDatum = optarg;
+      break;
+    case 'R':
+      o.refDatum = optarg;
+      break;
+    case 'e':
+      o.elevation = *v;
+      break;
+    case 'l': {
+      auto level = app::parseSeverity(optarg);
+      if (!level)
+        return std::nullopt;
+      o.level = *level;
+      break;
+    }
+    case 'f':
+      o.logFile = optarg;
+      break;
+    case 's':
+      o.status = *v;
+      break;
+    default:
+      return std::nullopt;
+    }
+  }
+  if (optind != argc || o.antex.empty() ||
+      (o.datum.empty() && o.ssrDatum != o.refDatum))
+    return std::nullopt;
+  return o;
+}
+
+int run(const Options &o, app::StreamLogger &log) {
+  using zzssr::Severity;
+  std::ifstream antex(o.antex);
+  if (!antex)
+    throw std::runtime_error("cannot open " + o.antex);
+  std::ifstream datum;
+  zzssr::Config config;
+  config.antennas = &antex;
+  if (!o.datum.empty()) {
+    datum.open(o.datum);
+    if (!datum)
+      throw std::runtime_error("cannot open " + o.datum);
+    config.datums = &datum;
+  }
+  config.ssrDatum = o.ssrDatum;
+  config.refDatum = o.refDatum;
+  config.elevationMask = o.elevation * 3.14159265358979323846 / 180;
+
+  app::ReceiverLink receiver(o.receiver, o.baud);
+  bool dropping = false;
+  zzssr::Engine engine(config, log, [&](const uint8_t *data, size_t size) {
+    if (!o.send)
+      return;
+    bool dropped = !receiver.send(data, size);
+    if (dropped && !dropping)
+      log.log(Severity::Warning, "receiver",
+              "cannot send, corrections dropped");
+    dropping = dropped;
+  });
+  app::UnixListener dab(o.dab);
+  log.log(Severity::Info, "dab", "waiting for wradio on " + o.dab);
+  if (!o.send)
+    log.log(Severity::Warning, "receiver", "--no-send: nothing is written");
+
+  double retry = 0, report = monotonic() + o.status;
+  std::string lastError;
+  uint8_t buffer[4096];
+  while (!stop) {
+    double now = monotonic();
+    if (receiver.fd() < 0 && now >= retry) {
+      std::string error = receiver.open();
+      if (error.empty())
+        log.log(Severity::Info, "receiver", "opened " + o.receiver);
+      else if (error != lastError) // say it once, then retry quietly
+        log.log(Severity::Error, "receiver", error);
+      lastError = error;
+      retry = now + 2;
+    }
+
+    pollfd watch[3] = {
+        {dab.listenFd(), POLLIN, 0},
+        {dab.clientFd(), POLLIN, 0}, // ignored by poll() while -1
+        {receiver.fd(),
+         static_cast<short>(POLLIN | (receiver.writePending() ? POLLOUT : 0)),
+         0}};
+    double wait = 0.2;
+    if (auto deadline = engine.nextDeadline())
+      wait = std::clamp(*deadline - now, 0.0, wait);
+    if (::poll(watch, 3, static_cast<int>(std::ceil(wait * 1000))) < 0)
+      continue; // a signal
+    now = monotonic();
+
+    if (watch[1].revents) {
+      size_t n = dab.read(buffer, sizeof buffer);
+      engine.correctionInput(buffer, n, now);
+      if (dab.clientFd() < 0)
+        log.log(Severity::Warning, "dab", "wradio disconnected");
+    }
+    if (watch[0].revents && dab.accept())
+      log.log(Severity::Info, "dab", "wradio connected");
+    if (watch[2].revents & POLLOUT)
+      receiver.flush();
+    if (watch[2].revents & (POLLIN | POLLERR | POLLHUP)) {
+      size_t n = receiver.read(buffer, sizeof buffer);
+      engine.receiverInput(buffer, n, now);
+      if (receiver.fd() < 0) {
+        log.log(Severity::Warning, "receiver", "connection lost");
+        retry = now + 2;
+      }
+    }
+
+    engine.poll(now);
+    if (o.status > 0 && now >= report) {
+      for (const std::string &line : app::describe(engine.state(now)))
+        log.log(Severity::Info, "status", line);
+      report = now + o.status;
+    }
+  }
+  log.log(Severity::Info, "output", "stopping");
+  return 0;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  std::optional<Options> options = parse(argc, argv);
+  if (!options) {
+    std::fputs(kUsage, stderr);
+    return 2;
+  }
+  std::FILE *out = stderr;
+  if (!options->logFile.empty()) {
+    out = std::fopen(options->logFile.c_str(), "a");
+    if (!out) {
+      std::perror(options->logFile.c_str());
+      return 1;
+    }
+  }
+  std::signal(SIGINT, [](int) { stop = 1; });
+  std::signal(SIGTERM, [](int) { stop = 1; });
+  std::signal(SIGPIPE, SIG_IGN);
+  app::StreamLogger log(options->level, out);
+  try {
+    return run(*options, log);
+  } catch (const std::exception &e) {
+    log.log(zzssr::Severity::Error, "start", e.what());
+    return 1;
+  }
+}

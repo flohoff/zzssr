@@ -1,0 +1,3 @@
+IERS Conventions routine gmf (Global Mapping Function), license in LICENSE.
+gmf.c and f2c.h: unmodified f2c translation as shipped in RTKLIB-rtkexplorer
+lib/iers/src_c (commit 35dfb17). f2c_pow.c replaces libf2c.
