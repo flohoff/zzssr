@@ -84,7 +84,7 @@ add_library(
 target_link_libraries(convert PUBLIC osr PRIVATE rtklib)
 
 # The library for applications: no files, sockets, threads or clocks.
-add_library(zzssr src/lib/engine.cpp)
+add_library(zzssr src/lib/engine.cpp src/receiver/setup.cpp)
 target_link_libraries(zzssr PRIVATE convert rtklib)
 target_include_directories(zzssr PUBLIC src)
 
@@ -122,6 +122,7 @@ if(Catch2_FOUND)
     tests/test_frame.cpp
     tests/test_grid.cpp
     tests/test_metadata.cpp
+    tests/test_receiver.cpp
     tests/test_robustness.cpp
     tests/test_satellite.cpp
     tests/test_site.cpp)

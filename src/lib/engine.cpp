@@ -1,6 +1,7 @@
 #include "lib/engine.hpp"
 
 #include "convert/converter.hpp"
+#include "receiver/setup.hpp"
 #include "ssrz/frame.hpp"
 #include "ssrz/signals.hpp"
 
@@ -70,6 +71,7 @@ struct Engine::Impl {
 
   ssrz::FrameParser frames;
   io::LineSplitter lines;
+  receiver::Setup setup;
 
   // --- bookkeeping for state() ----------------------------------------------
   std::optional<double> dabSeen, receiverSeen, roverSeen, outputSeen;
@@ -97,7 +99,8 @@ struct Engine::Impl {
   std::optional<double> checked;
 
   Impl(const Config &config, Logger &log, Output out)
-      : logger(log), output(std::move(out)), outputDelay(config.outputDelay) {
+      : logger(log), output(std::move(out)), outputDelay(config.outputDelay),
+        setup(config.receiver, log, output) {
     convert::DatumTransform datum;
     if (config.ssrDatum != config.refDatum) {
       if (!config.datums)
@@ -280,6 +283,7 @@ struct Engine::Impl {
     s.dab.age = age(dabSeen, now);
     s.dab.alive = dabSeen && now - *dabSeen <= kDabTimeout;
     s.dab.errors = frames.badCrc();
+    s.device = setup.info();
     s.receiver = receiver;
     s.receiver.age = age(receiverSeen, now);
     s.receiver.alive = receiverSeen && now - *receiverSeen <= kReceiverTimeout;
@@ -384,15 +388,26 @@ void Engine::correctionInput(const uint8_t *data, size_t size, double now) {
     impl_->payload(payload, now);
 }
 
+void Engine::receiverConnected(double now) {
+  impl_->receiverSeen.reset();
+  impl_->setup.restart(now);
+}
+
 void Engine::receiverInput(const uint8_t *data, size_t size, double now) {
   if (!size)
     return;
+  // a receiver that was silent may have restarted and lost its settings
+  bool silence =
+      impl_->receiverSeen && now - *impl_->receiverSeen > kReceiverTimeout;
+  if (silence || !impl_->setup.started())
+    impl_->setup.restart(now);
   impl_->receiverSeen = now;
   impl_->receiver.bytes += size;
   for (const std::string &line :
        impl_->lines.feed(reinterpret_cast<const char *>(data), size))
     if (auto fix = io::parseGga(line))
       impl_->gga(*fix, now);
+  impl_->setup.input(data, size, now);
 }
 
 void Engine::poll(double now) {
@@ -402,6 +417,7 @@ void Engine::poll(double now) {
     if (now - d.time <= kLate)
       impl_->epoch(d, now);
   }
+  impl_->setup.poll(now);
   // state changes are checked a few times a second at most
   if (!impl_->checked || now - *impl_->checked >= 0.5) {
     impl_->checked = now;
@@ -410,9 +426,10 @@ void Engine::poll(double now) {
 }
 
 std::optional<double> Engine::nextDeadline() const {
-  if (impl_->due.empty())
-    return std::nullopt;
-  return impl_->due.front().time;
+  std::optional<double> next = impl_->setup.nextDeadline();
+  if (!impl_->due.empty() && (!next || impl_->due.front().time < *next))
+    next = impl_->due.front().time;
+  return next;
 }
 
 State Engine::state(double now) const { return impl_->state(now); }

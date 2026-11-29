@@ -28,7 +28,11 @@ const char *const kUsage =
   --dab PATH           unix socket wradio connects to [/sapos/dab]
   --receiver ADDRESS   serial device or tcp:host:port [/dev/ttyUSB0]
   --baud N             serial speed [115200]
-  --no-send            do not write corrections to the receiver
+  --no-send            write nothing to the receiver (implies --no-setup)
+  --rate HZ            position reports per second: 1, 2, 5, 10 or 20
+  --gnss LIST          systems to track, others are disabled, e.g.
+                       gps,glonass,galileo,beidou,qzss
+  --no-setup           neither identify nor configure the receiver
   --antex FILE         satellite antennas (igs20.atx)
   --datum FILE         datum definitions (etrf_adv-itrf.dat)
   --ssr-datum NAME     frame of the corrections [ITRF20]
@@ -51,6 +55,7 @@ struct Options {
   std::string dab = "/sapos/dab", receiver = "/dev/ttyUSB0";
   int baud = 115200;
   bool send = true;
+  zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
   zzssr::Severity level = zzssr::Severity::Info;
@@ -72,6 +77,9 @@ std::optional<Options> parse(int argc, char **argv) {
                                  {"receiver", required_argument, nullptr, 'r'},
                                  {"baud", required_argument, nullptr, 'b'},
                                  {"no-send", no_argument, nullptr, 'n'},
+                                 {"rate", required_argument, nullptr, 'H'},
+                                 {"gnss", required_argument, nullptr, 'g'},
+                                 {"no-setup", no_argument, nullptr, 'N'},
                                  {"antex", required_argument, nullptr, 'a'},
                                  {"datum", required_argument, nullptr, 'D'},
                                  {"ssr-datum", required_argument, nullptr, 'S'},
@@ -86,7 +94,7 @@ std::optional<Options> parse(int argc, char **argv) {
   int c;
   while ((c = getopt_long(argc, argv, "h", names, nullptr)) != -1) {
     std::optional<double> v;
-    if (c == 'b' || c == 'e' || c == 's') {
+    if (c == 'b' || c == 'e' || c == 's' || c == 'H') {
       v = number(optarg);
       if (!v || *v < 0)
         return std::nullopt;
@@ -103,6 +111,22 @@ std::optional<Options> parse(int argc, char **argv) {
       break;
     case 'n':
       o.send = false;
+      break;
+    case 'H':
+      if (*v != 1 && *v != 2 && *v != 5 && *v != 10 && *v != 20)
+        return std::nullopt;
+      o.setup.positionRate = static_cast<int>(*v);
+      break;
+    case 'g': {
+      auto systems = app::parseSystems(optarg);
+      if (!systems)
+        return std::nullopt;
+      o.setup.selectSystems = true;
+      o.setup.systems = *systems;
+      break;
+    }
+    case 'N':
+      o.setup.enabled = false;
       break;
     case 'a':
       o.antex = optarg;
@@ -160,6 +184,10 @@ int run(const Options &o, app::StreamLogger &log) {
   config.refDatum = o.refDatum;
   config.elevationMask = o.elevation * 3.14159265358979323846 / 180;
 
+  config.receiver = o.setup;
+  if (!o.send)
+    config.receiver.enabled = false;
+
   app::ReceiverLink receiver(o.receiver, o.baud);
   bool dropping = false;
   zzssr::Engine engine(config, log, [&](const uint8_t *data, size_t size) {
@@ -167,8 +195,7 @@ int run(const Options &o, app::StreamLogger &log) {
       return;
     bool dropped = !receiver.send(data, size);
     if (dropped && !dropping)
-      log.log(Severity::Warning, "receiver",
-              "cannot send, corrections dropped");
+      log.log(Severity::Warning, "receiver", "cannot send, data dropped");
     dropping = dropped;
   });
   app::UnixListener dab(o.dab);
@@ -183,9 +210,10 @@ int run(const Options &o, app::StreamLogger &log) {
     double now = monotonic();
     if (receiver.fd() < 0 && now >= retry) {
       std::string error = receiver.open();
-      if (error.empty())
+      if (error.empty()) {
         log.log(Severity::Info, "receiver", "opened " + o.receiver);
-      else if (error != lastError) // say it once, then retry quietly
+        engine.receiverConnected(now);
+      } else if (error != lastError) // say it once, then retry quietly
         log.log(Severity::Error, "receiver", error);
       lastError = error;
       retry = now + 2;

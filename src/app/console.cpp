@@ -53,6 +53,30 @@ void StreamLogger::log(zzssr::Severity severity, const char *source,
   std::fflush(out_);
 }
 
+std::optional<zzssr::GnssSelection> parseSystems(const std::string &list) {
+  zzssr::GnssSelection g{false, false, false, false, false};
+  size_t from = 0;
+  while (true) {
+    size_t comma = list.find(',', from);
+    std::string name = list.substr(from, comma - from);
+    if (name == "gps")
+      g.gps = true;
+    else if (name == "glonass" || name == "glo")
+      g.glonass = true;
+    else if (name == "galileo" || name == "gal")
+      g.galileo = true;
+    else if (name == "beidou" || name == "bds")
+      g.beidou = true;
+    else if (name == "qzss")
+      g.qzss = true;
+    else
+      return std::nullopt;
+    if (comma == std::string::npos)
+      return g;
+    from = comma + 1;
+  }
+}
+
 std::optional<zzssr::Severity> parseSeverity(const std::string &name) {
   if (name == "debug")
     return zzssr::Severity::Debug;
@@ -72,6 +96,16 @@ std::vector<std::string> describe(const zzssr::State &s) {
       input("DAB", s.dab, "frames") +
       format(", %llu bad", static_cast<unsigned long long>(s.dab.errors)));
   lines.push_back(input("receiver", s.receiver, "GGA"));
+  if (s.device.setup != zzssr::ReceiverInfo::Setup::Idle) {
+    std::string device =
+        std::string("device    ") + zzssr::name(s.device.setup);
+    if (!s.device.model.empty())
+      device += ": " + s.device.vendor + " " + s.device.model + ", firmware " +
+                s.device.firmware;
+    if (s.device.failedCommands)
+      device += format(", %d settings rejected", s.device.failedCommands);
+    lines.push_back(device);
+  }
 
   const zzssr::SsrState &c = s.ssr;
   lines.push_back(

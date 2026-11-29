@@ -20,6 +20,7 @@
 /// This header depends on the standard library only.
 
 #include "lib/logger.hpp"
+#include "lib/receiver_settings.hpp"
 #include "lib/state.hpp"
 
 #include <cstddef>
@@ -50,9 +51,12 @@ struct Config {
   double outputDelay = 0.8;
   /// Satellites below this elevation are left out [rad].
   double elevationMask = 0.05;
+  /// Identification and configuration of the receiver.
+  ReceiverSettings receiver;
 };
 
-/// Receives the RTCM frames of one epoch, to be passed to the GNSS receiver.
+/// Receives everything to be passed to the GNSS receiver: the RTCM frames of
+/// one epoch, or a command of the receiver setup.
 using Output = std::function<void(const uint8_t *data, size_t size)>;
 
 class Engine {
@@ -68,14 +72,19 @@ public:
   /// broadcast ephemerides. Damaged data is skipped.
   void correctionInput(const uint8_t *data, size_t size, double now);
 
-  /// Bytes from the GNSS receiver. NMEA GGA sentences are used; everything
-  /// else in the stream is ignored.
+  /// The connection to the receiver was (re)established: identify and
+  /// configure it anew. Without this call setup starts with the first data, and
+  /// again when data returns after a silence.
+  void receiverConnected(double now);
+
+  /// Bytes from the GNSS receiver: NMEA GGA sentences and the answers to setup
+  /// requests are used; everything else in the stream is ignored.
   void receiverInput(const uint8_t *data, size_t size, double now);
 
   /// Send what is due and notice what has timed out.
   void poll(double now);
 
-  /// When poll() next has something to send, if anything is scheduled.
+  /// When poll() next has something to do, if anything is scheduled.
   std::optional<double> nextDeadline() const;
 
   State state(double now) const;

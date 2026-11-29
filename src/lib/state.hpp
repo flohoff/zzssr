@@ -6,6 +6,8 @@
 /// All ages are seconds since the event, measured with the clock the
 /// application passes into the engine; -1 means "never".
 
+#include "lib/receiver_settings.hpp"
+
 #include <cstdint>
 
 namespace zzssr {
@@ -127,6 +129,7 @@ inline const char *name(Stage s) {
 struct State {
   Stage stage = Stage::NoCorrectionInput;
   InputState dab, receiver;
+  ReceiverInfo device; ///< identification and setup of the receiver
   SsrState ssr;
   SystemState gps, glonass, galileo, beidou;
   RoverState rover;

@@ -1,0 +1,58 @@
+#pragma once
+/// \file
+/// What the application wants of the GNSS receiver, and what is known of it.
+
+#include <string>
+
+namespace zzssr {
+
+/// Satellite systems the receiver shall track.
+struct GnssSelection {
+  bool gps = true, glonass = true, galileo = true, beidou = true, qzss = true;
+};
+
+/// Receiver configuration. It is applied every time the receiver (re)appears
+/// and never stored in the receiver: a power cycle brings back its own
+/// settings.
+struct ReceiverSettings {
+  /// Identify the receiver and configure it. Off: send nothing but
+  /// corrections.
+  bool enabled = true;
+  /// Position (GGA) reports per second: 1, 2, 5, 10 or 20; 0 = leave as it is.
+  int positionRate = 0;
+  /// Apply `systems`; otherwise the receiver's selection is left as it is.
+  bool selectSystems = false;
+  GnssSelection systems;
+};
+
+/// The receiver as far as it has been identified.
+struct ReceiverInfo {
+  enum class Setup {
+    Idle,        ///< nothing to do yet, or setup disabled
+    Detecting,   ///< asking the receiver what it is
+    Configuring, ///< sending settings
+    Ready,       ///< identified and, if requested, configured
+    Unknown      ///< no answer to any identification request; retried later
+  };
+  Setup setup = Setup::Idle;
+  std::string vendor, model, firmware; ///< empty until identified
+  int failedCommands = 0;              ///< settings the receiver did not accept
+};
+
+inline const char *name(ReceiverInfo::Setup s) {
+  switch (s) {
+  case ReceiverInfo::Setup::Idle:
+    return "not set up";
+  case ReceiverInfo::Setup::Detecting:
+    return "detecting";
+  case ReceiverInfo::Setup::Configuring:
+    return "configuring";
+  case ReceiverInfo::Setup::Ready:
+    return "ready";
+  case ReceiverInfo::Setup::Unknown:
+    return "unknown type";
+  }
+  return "?";
+}
+
+} // namespace zzssr

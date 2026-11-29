@@ -34,6 +34,10 @@ private:
   bool stamps_;
 };
 
+/// A list such as "gps,galileo,beidou" (also glo, gal, bds) as the systems the
+/// receiver shall track; nothing for an unknown name or an empty list.
+std::optional<zzssr::GnssSelection> parseSystems(const std::string &list);
+
 /// "debug", "info", "warning" or "error".
 std::optional<zzssr::Severity> parseSeverity(const std::string &name);
 

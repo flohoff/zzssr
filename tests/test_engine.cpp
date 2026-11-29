@@ -52,6 +52,7 @@ struct Setup {
     zzssr::Config c;
     c.refDatum = c.ssrDatum;
     c.stationOffset = 0;
+    c.receiver.enabled = false; // only corrections reach the output
     engine = std::make_unique<zzssr::Engine>(
         c, log,
         [this](const uint8_t *d, size_t n) { sent.emplace_back(d, d + n); });

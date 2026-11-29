@@ -27,8 +27,20 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
     wradio -u /sapos/dab
 
 `/sapos` must exist and be writable (or use `--dab`).
-`--help` lists the options: receiver, logging, status interval, `--no-send`.
-The receiver must already send GGA; its settings are not changed.
+`--help` lists all options.
+
+## Receiver setup
+
+    build/zzssr ... --rate 10 --gnss gps,glonass,galileo,beidou
+
+- Detected on connect: Unicore (UM980 family), u-blox (identification only).
+- `--rate`: GGA per second (1, 2, 5, 10, 20).
+- `--gnss`: systems to track; the others are disabled.
+- Without these options settings are left alone.
+- Never saved in the receiver; sent again after a reconnect or a silence.
+- `--no-setup`: send nothing but corrections. `--no-send`: send nothing.
+
+The receiver must already send GGA, or `--rate` must be given.
 
 ## Library
 
@@ -38,7 +50,10 @@ No files, sockets, threads or clocks inside.
 - `correctionInput()`: RTCM bytes from DAB.
 - `receiverInput()`: bytes from the receiver (GGA).
 - `Output` callback: RTCM for the receiver.
-- `state()`: stage, input health, SSR completeness, satellites, position.
+- `receiverConnected()`: identify and configure the receiver again.
+- `Config::receiver`: position rate and satellite systems.
+- `state()`: stage, input health, SSR completeness, receiver type, satellites,
+  position.
 - `Logger`: all messages, by severity.
 
 `src/app` is the Linux program around it.
