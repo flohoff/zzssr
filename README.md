@@ -37,7 +37,9 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
 - `--rate`: GGA per second (1, 2, 5, 10, 20).
 - `--gnss`: systems to track; the others are disabled.
 - Without these options settings are left alone.
-- Never saved in the receiver; sent again after a reconnect or a silence.
+- Never saved in the receiver; sent again after a reconnect or 3 s of silence.
+- Reconnects after unplugging, errors or 15 s without data.
+- Use `/dev/serial/by-id/...`: `ttyUSB` numbers can change.
 - `--no-setup`: send nothing but corrections. `--no-send`: send nothing.
 
 The receiver must already send GGA, or `--rate` must be given.

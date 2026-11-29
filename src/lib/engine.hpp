@@ -74,7 +74,7 @@ public:
 
   /// The connection to the receiver was (re)established: identify and
   /// configure it anew. Without this call setup starts with the first data, and
-  /// again when data returns after a silence.
+  /// again when data returns after a silence of some seconds.
   void receiverConnected(double now);
 
   /// Bytes from the GNSS receiver: NMEA GGA sentences and the answers to setup

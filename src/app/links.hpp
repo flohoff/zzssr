@@ -67,7 +67,13 @@ public:
   /// Whether data waits to be written, i.e. poll() should watch for POLLOUT.
   bool writePending() const { return !pending_.empty(); }
 
-  /// Try to open if closed. \return an error text, empty on success
+  /// Close; open() starts over.
+  void close() {
+    fd_.reset();
+    pending_.clear();
+  }
+  /// Try to open if closed; a TCP connection is given at most a second.
+  /// \return an error text, empty on success
   std::string open();
   /// \return bytes read; closes the link on end of file or error
   size_t read(uint8_t *data, size_t size);

@@ -163,16 +163,35 @@ TEST_CASE("rejected and unanswered commands", "[receiver]") {
          0.1);
   CHECK(d.setup.info().failedCommands == 1);
   CHECK(d.log.has("rejected: GPGGA 0.05"));
-  // the second command stays unanswered
-  for (double t = 1.2; t < 10; t += 1.1)
-    d.setup.poll(t);
+  d.says(ok("UNLOG GNGGA"), 0.2);
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().failedCommands == 1);
+}
+
+TEST_CASE("an unanswered command repeats the whole setup", "[receiver]") {
+  ReceiverSettings s;
+  s.positionRate = 10;
+  Device d(s);
+  d.setup.restart(0);
+  d.says(kVersion, 0);
+  double now = 0;
+  for (int i = 0; i < Setup::kAttempts; ++i)
+    d.setup.poll(now += Setup::kTimeout);
+  CHECK(d.state() == State::Retrying);
+  CHECK(d.log.has("no answer to: GPGGA 0.1"));
   int attempts = 0;
   for (const auto &c : d.sent)
-    attempts += c == "UNLOG GNGGA\r\n";
+    attempts += c == "GPGGA 0.1\r\n";
   CHECK(attempts == Setup::kAttempts);
+  d.setup.poll(now + Setup::kRetry - 0.1);
+  CHECK(d.state() == State::Retrying);
+  d.setup.poll(now += Setup::kRetry);
+  CHECK(d.sent.back() == "VERSIONA\r\n");
+  // the booted receiver answers
+  d.says(kVersion, now);
+  d.says(ok("GPGGA 0.1"), now);
+  d.says(ok("UNLOG GNGGA"), now);
   CHECK(d.state() == State::Ready);
-  CHECK(d.setup.info().failedCommands == 2);
-  CHECK(d.log.has("no answer to: UNLOG GNGGA"));
 }
 
 TEST_CASE("without settings the receiver is only identified", "[receiver]") {
@@ -205,20 +224,35 @@ TEST_CASE("a u-blox receiver is identified", "[receiver]") {
   CHECK(d.log.has("not supported yet"));
 }
 
-TEST_CASE("an unknown receiver is asked again later", "[receiver]") {
+TEST_CASE("an unknown receiver is asked again, less and less often",
+          "[receiver]") {
   Device d;
   d.setup.restart(0);
   double now = 0;
-  for (int i = 0; i < 2 * Setup::kAttempts; ++i)
-    d.setup.poll(now += 1);
-  CHECK(d.state() == State::Unknown);
-  CHECK(d.sent.size() == 2 * Setup::kAttempts);
-  d.setup.poll(now + Setup::kRetry - 1);
-  CHECK(d.sent.size() == 2 * Setup::kAttempts);
-  d.setup.poll(now + Setup::kRetry);
-  CHECK(d.sent.back() == "VERSIONA\r\n");
+  auto fail = [&] {
+    for (int i = 0; i < 2 * Setup::kAttempts; ++i)
+      d.setup.poll(now += Setup::kTimeout);
+    REQUIRE(d.state() == State::Unknown);
+  };
+  for (double pause : {5.0, 10.0, 20.0, 30.0, 30.0}) {
+    fail();
+    CHECK(*d.setup.nextDeadline() == now + pause);
+    size_t sent = d.sent.size();
+    d.setup.poll(now + pause - 0.1);
+    CHECK(d.sent.size() == sent);
+    d.setup.poll(now += pause);
+    CHECK(d.sent.back() == "VERSIONA\r\n");
+  }
+  int warnings = 0;
+  for (const auto &line : d.log.lines)
+    warnings += line.find("not recognised") != std::string::npos;
+  CHECK(warnings == 5); // the logger sees all, only the first as a warning
+  // a new connection starts quickly again
+  d.setup.restart(now);
+  fail();
+  CHECK(*d.setup.nextDeadline() == now + Setup::kRetry);
   // a late answer counts too
-  d.says(kVersion, now + Setup::kRetry);
+  d.says(kVersion, now);
   CHECK(d.state() == State::Ready);
 }
 

@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -17,6 +18,8 @@ namespace app {
 namespace {
 /// Most data queued towards a receiver that does not keep up.
 constexpr size_t kMaxPending = 8192;
+/// Longest wait for a TCP connection [ms].
+constexpr int kConnectMilliseconds = 1000;
 
 void nonBlocking(int fd) {
   fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -131,11 +134,23 @@ std::string ReceiverLink::open() {
       int fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, 0);
       if (fd < 0)
         continue;
-      if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
-        nonBlocking(fd);
+      // never wait long: the correction input must keep flowing meanwhile
+      nonBlocking(fd);
+      int result = 0;
+      if (connect(fd, a->ai_addr, a->ai_addrlen) != 0) {
+        result = errno;
+        pollfd wait{fd, POLLOUT, 0};
+        if (result == EINPROGRESS) {
+          result = ETIMEDOUT;
+          socklen_t length = sizeof result;
+          if (::poll(&wait, 1, kConnectMilliseconds) > 0)
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &result, &length);
+        }
+      }
+      if (result == 0) {
         fd_.reset(fd);
       } else {
-        error = address_ + ": " + std::strerror(errno);
+        error = address_ + ": " + std::strerror(result);
         ::close(fd);
       }
     }

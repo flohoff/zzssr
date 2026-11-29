@@ -397,6 +397,11 @@ TEST_CASE("the converter needs the time and a fix", "[converter]") {
   CHECK_FALSE(c.rover(fix)); // the same time again
   fix.timeOfDay -= 10;
   CHECK_FALSE(c.rover(fix)); // going backwards
+  // one report far ahead must not silence everything after it
+  io::GgaFix wrong = fix;
+  wrong.timeOfDay += 3600;
+  CHECK(c.rover(wrong));
+  CHECK(c.rover(fix));
 
   // the station stays where it was placed
   Vec3 before = *c.station();

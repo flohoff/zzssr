@@ -6,6 +6,9 @@ namespace convert {
 namespace {
 /// Earth radius for turning the station offset into a latitude difference [m].
 constexpr double kRadius = 6370e3;
+/// A rover time this far before the previous one means that the previous one
+/// was wrong, or the receiver restarted [s].
+constexpr double kTimeJump = 60;
 /// Ephemerides held back while the time is unknown.
 constexpr size_t kMaxWaiting = 500;
 } // namespace
@@ -50,7 +53,7 @@ std::optional<Epoch> Converter::rover(const io::GgaFix &fix) {
   gnss::GpsTime t = io::fromUtcTimeOfDay(
                         fix.timeOfDay, *corrections_.reference(), leapSeconds_)
                         .plus(options_.epochOffset);
-  if (last_ && t <= *last_)
+  if (last_ && t <= *last_ && last_->since(t) < kTimeJump)
     return std::nullopt;
   last_ = t;
   Epoch e;

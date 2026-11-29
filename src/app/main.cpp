@@ -47,6 +47,12 @@ const char *const kUsage =
 
 volatile std::sig_atomic_t stop = 0;
 
+/// A receiver link without data for this long is reopened [s]. Covers failures
+/// that report no error, such as a dead network connection.
+constexpr double kReceiverSilence = 15;
+/// Pause before the receiver is opened again [s].
+constexpr double kReopen = 2;
+
 /// Wall clock time for recordings [s since 1970].
 double wallClock() {
   return std::chrono::duration<double>(
@@ -225,20 +231,41 @@ int run(const Options &o, app::StreamLogger &log) {
   if (!o.send)
     log.log(Severity::Warning, "receiver", "--no-send: nothing is written");
 
-  double retry = 0, report = monotonic() + o.status;
+  double retry = 0, report = monotonic() + o.status, lastData = 0;
   std::string lastError;
+  bool connected = false; // the receiver link is open
+  bool silent = false;    // reopened for lack of data, none since
   uint8_t buffer[4096];
   while (!stop) {
     double now = monotonic();
-    if (receiver.fd() < 0 && now >= retry) {
+    // The link can close on reading or writing: unplugged, or the connection
+    // broke. It is then opened again until that succeeds.
+    if (connected && receiver.fd() < 0) {
+      log.log(Severity::Warning, "receiver", "connection lost, reconnecting");
+      connected = false;
+      retry = now + kReopen;
+    }
+    if (connected && now - lastData > kReceiverSilence) {
+      log.log(silent ? Severity::Debug : Severity::Warning, "receiver",
+              "no data, reopening");
+      silent = true;
+      receiver.close();
+      connected = false;
+      retry = now;
+    }
+    if (!connected && now >= retry) {
       std::string error = receiver.open();
       if (error.empty()) {
-        log.log(Severity::Info, "receiver", "opened " + o.receiver);
+        log.log(silent ? Severity::Debug : Severity::Info, "receiver",
+                "opened " + o.receiver);
+        connected = true;
+        lastData = now;
         engine.receiverConnected(now);
-      } else if (error != lastError) // say it once, then retry quietly
+      } else if (error != lastError) { // say it once, then retry quietly
         log.log(Severity::Error, "receiver", error);
+      }
       lastError = error;
-      retry = now + 2;
+      retry = now + kReopen;
     }
 
     pollfd watch[3] = {
@@ -269,9 +296,9 @@ int run(const Options &o, app::StreamLogger &log) {
       size_t n = receiver.read(buffer, sizeof buffer);
       record("rover", buffer, n);
       engine.receiverInput(buffer, n, now);
-      if (receiver.fd() < 0) {
-        log.log(Severity::Warning, "receiver", "connection lost");
-        retry = now + 2;
+      if (n) {
+        lastData = now;
+        silent = false;
       }
     }
 

@@ -49,7 +49,8 @@ public:
   /// A rover position. The first one with a fix places the virtual station,
   /// which then stays where it is.
   /// \return the epoch to send for this fix; nothing without a fix, before the
-  ///         time is known from the stream, or for a repeated time
+  ///         time is known from the stream, or for a repeated or slightly
+  ///         earlier time
   std::optional<Epoch> rover(const io::GgaFix &fix);
 
   const std::optional<gnss::Vec3> &station() const { return station_; }

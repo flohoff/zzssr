@@ -145,6 +145,15 @@ if(EXISTS ${SSI_REF}/ref.log)
            COMMAND ssicompare ${SSI_REF}/stream.rtcm ${SSI_REF}/ref.log)
 endif()
 
+# The program against a simulated receiver on a pseudo terminal.
+find_program(PYTHON3 python3)
+if(PYTHON3)
+  add_test(NAME reconnect
+           COMMAND ${PYTHON3} -I ${CMAKE_SOURCE_DIR}/tests/test_reconnect.py
+                   $<TARGET_FILE:zzssr_program>)
+  set_tests_properties(reconnect PROPERTIES TIMEOUT 120)
+endif()
+
 find_program(PERL perl)
 add_test(NAME tools COMMAND ${PERL} ${CMAKE_SOURCE_DIR}/tests/test_tools.pl
                             ${CMAKE_SOURCE_DIR}/tools)

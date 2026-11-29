@@ -32,7 +32,8 @@ struct ReceiverInfo {
     Detecting,   ///< asking the receiver what it is
     Configuring, ///< sending settings
     Ready,       ///< identified and, if requested, configured
-    Unknown      ///< no answer to any identification request; retried later
+    Unknown,     ///< no answer to any identification request; retried later
+    Retrying     ///< a setting stayed unanswered; setup is repeated later
   };
   Setup setup = Setup::Idle;
   std::string vendor, model, firmware; ///< empty until identified
@@ -51,6 +52,8 @@ inline const char *name(ReceiverInfo::Setup s) {
     return "ready";
   case ReceiverInfo::Setup::Unknown:
     return "unknown type";
+  case ReceiverInfo::Setup::Retrying:
+    return "setup failed, retrying";
   }
   return "?";
 }

@@ -6,8 +6,12 @@
 /// sends, hands requests to a callback, and is polled for timeouts.
 ///
 ///     restart() ──> ask "who are you?" ──> send settings one by one ──> Ready
-///                     │ no answer
-///                     └──> Unknown, ask again later
+///                     │ no answer                  │ no answer
+///                     └──> Unknown                 └──> Retrying
+///                            └── later: start over ──┘
+///
+/// A receiver that is still booting answers late or not at all, so failures are
+/// retried: soon at first, then less often.
 ///
 /// Identification: Unicore receivers (UM980 and relatives) answer the ASCII
 /// command VERSIONA, u-blox receivers the binary poll UBX-MON-VER. Settings
@@ -35,8 +39,9 @@ public:
   static constexpr double kTimeout = 1;
   /// Attempts per request.
   static constexpr int kAttempts = 3;
-  /// Pause before an unidentified receiver is asked again [s].
-  static constexpr double kRetry = 30;
+  /// Pause before the first new attempt after a failure [s]; it doubles up to
+  /// kLongestRetry.
+  static constexpr double kRetry = 5, kLongestRetry = 30;
 
   /// Throws std::runtime_error for settings that cannot be applied.
   Setup(const zzssr::ReceiverSettings &settings, zzssr::Logger &logger,
@@ -71,6 +76,10 @@ private:
   void line(const std::string &text, double now);
   void ubx(double now);
   void next(double now);
+  /// Give up for now and start over later.
+  void later(zzssr::ReceiverInfo::Setup state, const std::string &why,
+             double now);
+  void detect(double now);
 
   zzssr::ReceiverSettings settings_;
   zzssr::Logger &logger_;
@@ -79,6 +88,7 @@ private:
   bool started_ = false;
   Probe probe_ = Probe::Unicore;
   int attempts_ = 0;
+  int failures_ = 0; ///< setups given up since the last restart()
   double deadline_ = 0;
   std::deque<std::string> commands_; ///< still to be sent, front one in flight
   std::string line_;                 ///< text line being assembled

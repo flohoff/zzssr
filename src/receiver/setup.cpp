@@ -1,5 +1,6 @@
 #include "receiver/setup.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace receiver {
@@ -100,6 +101,11 @@ void Setup::restart(double now) {
   if (!settings_.enabled)
     return;
   started_ = true;
+  failures_ = 0;
+  detect(now);
+}
+
+void Setup::detect(double now) {
   info_ = {};
   info_.setup = ReceiverInfo::Setup::Detecting;
   commands_.clear();
@@ -131,6 +137,18 @@ void Setup::command(double now) {
   send(commands_.front());
 }
 
+void Setup::later(ReceiverInfo::Setup state, const std::string &why,
+                  double now) {
+  double pause =
+      std::min(kRetry * (1 << std::min(failures_, 8)), kLongestRetry);
+  // worth a warning once; the repetitions are only noise
+  note(failures_ ? Severity::Debug : Severity::Warning, why);
+  ++failures_;
+  commands_.clear();
+  info_.setup = state;
+  deadline_ = now + pause;
+}
+
 /// The command in flight is settled; continue with the following one.
 void Setup::next(double now) {
   commands_.pop_front();
@@ -140,6 +158,7 @@ void Setup::next(double now) {
     return;
   }
   info_.setup = ReceiverInfo::Setup::Ready;
+  failures_ = 0;
   if (info_.failedCommands)
     note(Severity::Warning, "configured, " +
                                 std::to_string(info_.failedCommands) +
@@ -275,27 +294,22 @@ void Setup::poll(double now) {
       probe_ = Probe::Ublox;
       attempts_ = 0;
     } else if (attempts_ >= kAttempts) {
-      info_.setup = ReceiverInfo::Setup::Unknown;
-      deadline_ = now + kRetry;
-      note(Severity::Warning, "receiver type not recognised, not configured");
+      later(ReceiverInfo::Setup::Unknown,
+            "receiver type not recognised, not configured", now);
       return;
     }
     probe(now);
     break;
   case ReceiverInfo::Setup::Unknown:
-    info_.setup = ReceiverInfo::Setup::Detecting;
-    probe_ = Probe::Unicore;
-    attempts_ = 0;
-    probe(now);
+  case ReceiverInfo::Setup::Retrying:
+    detect(now);
     break;
   case ReceiverInfo::Setup::Configuring:
-    if (attempts_ < kAttempts) {
+    if (attempts_ < kAttempts)
       command(now);
-    } else {
-      ++info_.failedCommands;
-      note(Severity::Warning, "no answer to: " + commands_.front());
-      next(now);
-    }
+    else
+      later(ReceiverInfo::Setup::Retrying, "no answer to: " + commands_.front(),
+            now);
     break;
   default:
     break;

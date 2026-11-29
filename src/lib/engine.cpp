@@ -20,6 +20,9 @@ namespace {
 constexpr double kDegrees = 180 / 3.14159265358979323846;
 /// Silence after which an input is considered dead [s].
 constexpr double kDabTimeout = 15, kReceiverTimeout = 5;
+/// A silence after which the receiver is set up again [s]. A restart takes at
+/// least this long; GGA arrives every second or more often.
+constexpr double kSetupSilence = 3;
 /// Age at which the receiver's position is no longer current [s].
 constexpr double kRoverTimeout = 5;
 /// Output counts as active if an epoch was sent this recently [s].
@@ -398,7 +401,7 @@ void Engine::receiverInput(const uint8_t *data, size_t size, double now) {
     return;
   // a receiver that was silent may have restarted and lost its settings
   bool silence =
-      impl_->receiverSeen && now - *impl_->receiverSeen > kReceiverTimeout;
+      impl_->receiverSeen && now - *impl_->receiverSeen > kSetupSilence;
   if (silence || !impl_->setup.started())
     impl_->setup.restart(now);
   impl_->receiverSeen = now;
