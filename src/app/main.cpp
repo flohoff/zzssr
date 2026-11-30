@@ -31,7 +31,7 @@ const char *const kUsage =
   --baud N             serial speed [115200]
   --no-send            write nothing to the receiver (implies --no-setup)
   --rate HZ            position reports per second: 1, 2, 5, 10 or 20
-  --gnss LIST          systems to track, others are disabled, e.g.
+  --gnss LIST          systems to track and correct, others are disabled, e.g.
                        gps,glonass,galileo,beidou,qzss
   --no-setup           neither identify nor configure the receiver
   --antex FILE         satellite antennas (igs20.atx)

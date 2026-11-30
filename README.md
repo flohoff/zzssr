@@ -37,6 +37,7 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
   (identification only).
 - `--rate`: GGA per second (1, 2, 5, 10, 20).
 - `--gnss`: systems to track; the others are disabled.
+  Corrections are sent only for these, even if the receiver refuses them.
 - Without these options settings are left alone.
 - Sent again after a reconnect or 3 s of silence.
 - Unicore: never saved in the receiver.

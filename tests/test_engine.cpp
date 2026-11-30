@@ -48,11 +48,13 @@ struct Setup {
   std::vector<Bytes> sent;
   std::unique_ptr<zzssr::Engine> engine;
 
-  explicit Setup(Severity minimum = Severity::Debug) {
+  explicit Setup(Severity minimum = Severity::Debug,
+                 const zzssr::ReceiverSettings &receiver = {}) {
     log.minimum = minimum;
     zzssr::Config c;
     c.refDatum = c.ssrDatum;
     c.stationOffset = 0;
+    c.receiver = receiver;
     c.receiver.enabled = false; // only corrections reach the output
     engine = std::make_unique<zzssr::Engine>(
         c, log,
@@ -204,6 +206,22 @@ TEST_CASE("from the first data to an RTK fix", "[engine]") {
   state = s.engine->state(200);
   CHECK_FALSE(state.ssr.lowRate.current);
   CHECK_FALSE(state.ssr.complete);
+}
+
+TEST_CASE("only the selected systems are sent", "[engine]") {
+  zzssr::ReceiverSettings r;
+  r.selectSystems = true;
+  r.systems = {false, false, true, false, false};
+  Setup galileo(Severity::Debug, r);
+  r.systems.gps = true;
+  Setup both(Severity::Debug, r);
+  for (Setup *s : {&galileo, &both}) {
+    corrections(*s, 10); // a GPS satellite only
+    s->receiver(gga(7201), 11);
+    s->engine->poll(11.8);
+  }
+  CHECK(galileo.sent.empty());
+  CHECK(both.sent.size() == 1);
 }
 
 TEST_CASE("only whole seconds produce epochs", "[engine]") {

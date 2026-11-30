@@ -6,7 +6,7 @@
 
 namespace zzssr {
 
-/// Satellite systems the receiver shall track.
+/// Satellite systems to track and to send corrections for.
 struct GnssSelection {
   bool gps = true, glonass = true, galileo = true, beidou = true, qzss = true;
 };
@@ -23,7 +23,8 @@ struct ReceiverSettings {
   bool enabled = true;
   /// Position (GGA) reports per second: 1, 2, 5, 10 or 20; 0 = leave as it is.
   int positionRate = 0;
-  /// Apply `systems`; otherwise the receiver's selection is left as it is.
+  /// Apply `systems`; otherwise the receiver's selection is left as it is and
+  /// all systems are sent. The output is limited even if `enabled` is off.
   bool selectSystems = false;
   GnssSelection systems;
 };

@@ -48,6 +48,8 @@ struct ObservationOptions {
   double minAge = 0;
   /// Oldest usable corrections: seconds since the start of their interval.
   double maxAge = 120;
+  /// Systems to leave out, bit n = ssrz::Gnss n.
+  unsigned excluded = 0;
   /// Satellite antenna patterns; without them no antenna correction is made.
   /// Must outlive the builder.
   const osr::SatelliteAntennas *antennas = nullptr;

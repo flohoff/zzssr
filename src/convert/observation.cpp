@@ -137,6 +137,8 @@ ObservationBuilder::build(const gnss::GpsTime &t, const gnss::Vec3 &station,
     if (sat.sys != ssrz::GPS && sat.sys != ssrz::GAL && sat.sys != ssrz::GLO &&
         sat.sys != ssrz::BDS)
       continue;
+    if (options_.excluded >> sat.sys & 1)
+      continue;
     if (auto obs = satellite(sat, t, station, geometry, counts))
       all.push_back(std::move(*obs));
   }

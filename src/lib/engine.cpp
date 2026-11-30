@@ -120,6 +120,15 @@ struct Engine::Impl {
     options.stationOffset = config.stationOffset;
     options.epochOffset = config.epochOffset;
     options.observation.elevationMask = config.elevationMask;
+    if (config.receiver.selectSystems) {
+      const GnssSelection &g = config.receiver.systems;
+      for (auto [sys, wanted] : {std::pair{ssrz::GPS, g.gps},
+                                 {ssrz::GLO, g.glonass},
+                                 {ssrz::GAL, g.galileo},
+                                 {ssrz::BDS, g.beidou}})
+        if (!wanted)
+          options.observation.excluded |= 1u << sys;
+    }
     if (config.antennas) {
       antennas = std::make_unique<osr::SatelliteAntennas>();
       antennas->read(*config.antennas);
