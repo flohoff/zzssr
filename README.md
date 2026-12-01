@@ -5,12 +5,26 @@ GPS, GLONASS, Galileo and BeiDou.
 
 No vendor code, no disassembly: SSRZ spec and black-box comparison only.
 
+## License
+
+BSD-2-Clause, see `LICENSE`. `third_party/` has its own licenses.
+
 ## Build
 
     cmake -S . -B build && cmake --build build && ctest --test-dir build
 
 Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
 The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
+
+## Debian package
+
+    gbp buildpackage -us -uc
+
+Release, built and uploaded by [tag2upload](https://gl.zz.de/zz/tag2upload):
+
+    gbp dch --release --commit
+    gbp tag
+    git push --follow-tags
 
 ## Antenna file
 
@@ -23,7 +37,8 @@ The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python 
 
 ## Run
 
-    build/zzssr --antex igs20.atx --datum etrf_adv-itrf.dat
+    build/zzssr --antex igs20.atx --datum contrib/etrf_adv-itrf.dat
+    zzssr --antex igs20.atx      # installed: datum file from /usr/share/zz-ssr/contrib
     wradio -u /sapos/dab
 
 `/sapos` must exist and be writable (or use `--dab`).
@@ -120,7 +135,7 @@ The reference converter is the vendor's program, used as a black box.
 `src/eph`, `src/osr`, `src/convert`, `src/rtcm`.
 Output: 1006, 1008, 1033, 1230, 1074, 1084, 1094, 1124.
 
-    build/obscompare s.rec out.rtcm etrf_adv-itrf.dat igs20.atx -s 120
+    build/obscompare s.rec out.rtcm contrib/etrf_adv-itrf.dat igs20.atx -s 120
 
 Against the 2025-03-27 version, after start-up: phase within 5 mm, code within 4 cm.
 Against the 2026-06-03 version, from the first epoch: the same limits.

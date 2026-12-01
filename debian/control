@@ -1,0 +1,20 @@
+Source: zz-ssr
+Section: science
+Priority: optional
+Maintainer: Florian Lohoff <f@zz.de>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               libcatch2-dev (>= 3) <!nocheck>,
+               python3 <!nocheck>
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: zz-ssr
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: SSRZ to RTCM observation converter
+ zzssr converts SSRZ corrections, received for example via DAB, into RTCM
+ observations of a virtual reference station for a GNSS receiver.
+ GPS, GLONASS, Galileo and BeiDou are supported.
+ .
+ The satellite antenna file (igs20.atx) is not included.

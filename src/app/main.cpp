@@ -26,7 +26,7 @@
 namespace {
 
 const char *const kUsage =
-    R"(usage: zzssr --antex FILE --datum FILE [options]
+    R"(usage: zzssr --antex FILE [options]
   --dab PATH           unix socket wradio connects to [/sapos/dab]
   --receiver ADDRESS   serial device or tcp:host:port [/dev/ttyUSB0]
   --baud N             serial speed [115200]
@@ -38,7 +38,7 @@ const char *const kUsage =
                        defaults to 127.0.0.1, 0.0.0.0 allows all
   --no-setup           neither identify nor configure the receiver
   --antex FILE         satellite antennas (igs20.atx)
-  --datum FILE         datum definitions (etrf_adv-itrf.dat)
+  --datum FILE         datum definitions [)" ZZSSR_DATUM_FILE R"(]
   --ssr-datum NAME     frame of the corrections [ITRF20]
   --ref-datum NAME     frame of the positions [ETRF_R2025]
   --elevation DEG      lowest satellite elevation [3]
@@ -186,9 +186,11 @@ std::optional<Options> parse(int argc, char **argv) {
       return std::nullopt;
     }
   }
-  if (optind != argc || o.antex.empty() ||
-      (o.datum.empty() && o.ssrDatum != o.refDatum))
+  if (optind != argc || o.antex.empty())
     return std::nullopt;
+  // only needed to transform between frames
+  if (o.datum.empty() && o.ssrDatum != o.refDatum)
+    o.datum = ZZSSR_DATUM_FILE;
   return o;
 }
 
@@ -364,6 +366,7 @@ int main(int argc, char **argv) {
   std::signal(SIGTERM, [](int) { stop = 1; });
   std::signal(SIGPIPE, SIG_IGN);
   app::StreamLogger log(options->level, out);
+  log.log(zzssr::Severity::Info, "start", "zz-ssr by Florian Lohoff <f@zz.de>");
   try {
     return run(*options, log);
   } catch (const std::exception &e) {

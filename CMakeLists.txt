@@ -95,6 +95,13 @@ add_executable(zzssr_program src/app/console.cpp src/app/links.cpp
 set_target_properties(zzssr_program PROPERTIES OUTPUT_NAME zzssr)
 target_link_libraries(zzssr_program zzssr)
 
+include(GNUInstallDirs)
+set(DATUM_DIR ${CMAKE_INSTALL_FULL_DATADIR}/zz-ssr/contrib)
+target_compile_definitions(
+  zzssr_program PRIVATE ZZSSR_DATUM_FILE="${DATUM_DIR}/etrf_adv-itrf.dat")
+install(TARGETS zzssr_program DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES contrib/etrf_adv-itrf.dat DESTINATION ${DATUM_DIR})
+
 add_executable(obscompare tools/obscompare.cpp)
 target_link_libraries(obscompare convert rtklib)
 

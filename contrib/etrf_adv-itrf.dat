@@ -1,0 +1,11 @@
+#
+# Datum Definition File, Translations in [cm], Rotation in [mas] Scale in 10**(-8)
+# Drift nach Nord-Osten (d.h. X wird kleiner, Y wird kleiner, Z wird groesser)
+#
+# Quelle: RSN2025REF_EUREF-Notation.txt, 01.2025
+# Parameters are derived from the final results of the GNSS campaign 2021
+# Gueltig: 2025-07-01 .. 
+# TRETRF -I2025:
+FROM=ETRF_R2016 TO=ITRF20 T0=2021.0  DX=0.30821 DY=-9.50769  DZ=7.35435 RX=-2.5445 RY=-17.6078 RZ=27.6123  S=-0.74874  DXDOT=2.03181 DYDOT=2.03593 DZDOT=-2.36394 RXDOT=0.5966 RYDOT=-1.4967 RZDOT=0.5284  SDOT=0.03306
+#
+FROM=ETRF_R2025 TO=ITRF20 T0=2015.0  DX=-4.11393 DY=-5.19830 DZ=10.11455 RX=-0.8878 RY=-12.7748 RZ=22.2616  S=-0.78918  DXDOT=-0.00000 DYDOT=-0.00000 DZDOT=-0.00000 RXDOT=-0.0860 RYDOT=-0.5190 RZDOT=0.7530  SDOT=-0.00000
