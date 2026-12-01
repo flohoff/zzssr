@@ -1,11 +1,13 @@
 #include "app/links.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
 
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -214,6 +216,148 @@ void ReceiverLink::flush() {
       return;
     }
   }
+}
+
+namespace {
+/// "host:port" of a connected consumer.
+std::string peerName(const sockaddr *address, socklen_t length) {
+  char host[NI_MAXHOST], port[NI_MAXSERV];
+  if (getnameinfo(address, length, host, sizeof host, port, sizeof port,
+                  NI_NUMERICHOST | NI_NUMERICSERV))
+    return "unknown";
+  return std::string(host) + ":" + port;
+}
+} // namespace
+
+TcpServer::TcpServer(const std::string &address) {
+  size_t colon = address.rfind(':');
+  std::string host = "127.0.0.1", port = address;
+  if (colon != std::string::npos) {
+    host = address.substr(0, colon);
+    port = address.substr(colon + 1);
+    if (host.size() > 2 && host.front() == '[' && host.back() == ']')
+      host = host.substr(1, host.size() - 2);
+  }
+  if (host.empty() || port.empty() || port.size() > 5 ||
+      port.find_first_not_of("0123456789") != std::string::npos ||
+      std::stoi(port) > 65535)
+    throw std::runtime_error("expected [host:]port, not " + address);
+  addrinfo hints{}, *found = nullptr;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_PASSIVE;
+  if (int rc = getaddrinfo(host.c_str(), port.c_str(), &hints, &found))
+    throw std::runtime_error(address + ": " + gai_strerror(rc));
+  int error = 0;
+  for (addrinfo *a = found; a && !server_.open(); a = a->ai_next) {
+    Descriptor fd;
+    fd.reset(socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC, 0));
+    const int on = 1;
+    if (fd.open() &&
+        setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) == 0 &&
+        bind(fd.get(), a->ai_addr, a->ai_addrlen) == 0 &&
+        listen(fd.get(), 8) == 0)
+      server_.reset(fd.release());
+    else
+      error = errno;
+  }
+  freeaddrinfo(found);
+  if (!server_.open())
+    throw std::runtime_error("cannot listen on " + address + ": " +
+                             std::strerror(error));
+  nonBlocking(server_.get());
+}
+
+int TcpServer::port() const {
+  sockaddr_storage a{};
+  socklen_t length = sizeof a;
+  getsockname(server_.get(), reinterpret_cast<sockaddr *>(&a), &length);
+  return ntohs(a.ss_family == AF_INET6
+                   ? reinterpret_cast<sockaddr_in6 *>(&a)->sin6_port
+                   : reinterpret_cast<sockaddr_in *>(&a)->sin_port);
+}
+
+void TcpServer::watch(std::vector<pollfd> &set) const {
+  set.push_back({server_.get(), POLLIN, 0});
+  for (const auto &c : clients_)
+    set.push_back(
+        {c->fd.get(),
+         static_cast<short>(POLLIN | (c->pending.empty() ? 0 : POLLOUT)), 0});
+}
+
+std::vector<std::string> TcpServer::handle(const pollfd *set, size_t size) {
+  std::vector<std::string> notes;
+  // consumers first: accepting changes the list
+  for (size_t i = 1; i < size; ++i) {
+    auto c =
+        std::find_if(clients_.begin(), clients_.end(), [&](const auto &client) {
+          return client->fd.get() == set[i].fd;
+        });
+    if (!set[i].revents || c == clients_.end())
+      continue;
+    bool alive = !(set[i].revents & POLLOUT) || flush(**c);
+    if (alive && set[i].revents & (POLLIN | POLLERR | POLLHUP)) {
+      uint8_t discard[256];
+      ssize_t n = ::recv(set[i].fd, discard, sizeof discard, 0);
+      alive = n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR));
+    }
+    if (!alive) {
+      notes.push_back((*c)->name + " disconnected");
+      clients_.erase(c);
+    }
+  }
+  if (size && set[0].revents) {
+    sockaddr_storage a{};
+    socklen_t length = sizeof a;
+    auto *generic = reinterpret_cast<sockaddr *>(&a);
+    int fd =
+        accept4(server_.get(), generic, &length, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (fd >= 0) {
+      auto client = std::make_unique<Client>();
+      client->fd.reset(fd);
+      client->name = peerName(generic, length);
+      if (clients_.size() < kMaxClients) {
+        notes.push_back(client->name + " connected");
+        clients_.push_back(std::move(client));
+      } else {
+        notes.push_back(client->name + " refused: too many consumers");
+      }
+    }
+  }
+  return notes;
+}
+
+std::vector<std::string> TcpServer::send(const uint8_t *data, size_t size) {
+  std::vector<std::string> notes;
+  for (auto c = clients_.begin(); c != clients_.end();) {
+    Client &client = **c;
+    const char *why = nullptr;
+    if (client.pending.size() + size > kMaxBacklog) {
+      why = " too slow, disconnected";
+    } else {
+      client.pending.insert(client.pending.end(), data, data + size);
+      if (!flush(client))
+        why = " disconnected";
+    }
+    if (why) {
+      notes.push_back(client.name + why);
+      c = clients_.erase(c);
+    } else {
+      ++c;
+    }
+  }
+  return notes;
+}
+
+bool TcpServer::flush(Client &c) {
+  while (!c.pending.empty()) {
+    ssize_t n =
+        ::send(c.fd.get(), c.pending.data(), c.pending.size(), MSG_NOSIGNAL);
+    if (n > 0)
+      c.pending.erase(c.pending.begin(), c.pending.begin() + n);
+    else if (errno != EINTR)
+      return errno == EAGAIN;
+  }
+  return true;
 }
 
 } // namespace app

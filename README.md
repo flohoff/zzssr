@@ -60,6 +60,16 @@ Connection:
 
 The receiver must already send GGA, or `--rate` must be given.
 
+## TCP server
+
+    build/zzssr ... --serve 0.0.0.0:2000
+    nc localhost 2000
+
+- Receiver data as received, to up to 16 clients; their input is discarded.
+- `--serve 2000`: local clients only.
+- No authentication; the data contains your position.
+- Clients more than 64 KiB behind are disconnected.
+
 ## Recording
 
     build/zzssr ... --record run.rec

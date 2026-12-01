@@ -1,13 +1,16 @@
 #pragma once
 /// \file
-/// The program's connections to the two receivers. All descriptors are non
-/// blocking and meant to be watched with poll(); nothing here knows about the
-/// data that passes through.
+/// The program's connections to the receivers and to consumers. All descriptors
+/// are non blocking and meant to be watched with poll(); nothing here knows
+/// about the data that passes through.
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include <poll.h>
 
 namespace app {
 
@@ -23,6 +26,12 @@ public:
   bool open() const { return fd_ >= 0; }
   /// Close, then own `fd`.
   void reset(int fd = -1);
+  /// Give up ownership without closing.
+  int release() {
+    int fd = fd_;
+    fd_ = -1;
+    return fd;
+  }
 
 private:
   int fd_ = -1;
@@ -89,6 +98,46 @@ private:
   int baud_;
   Descriptor fd_;
   std::vector<uint8_t> pending_;
+};
+
+/// A TCP server that passes a byte stream on to any number of consumers. What
+/// they send is discarded.
+class TcpServer {
+public:
+  /// Most consumers at a time.
+  static constexpr size_t kMaxClients = 16;
+  /// A consumer this far behind is disconnected [bytes].
+  static constexpr size_t kMaxBacklog = 65536;
+
+  /// \param address  port, host:port or [ipv6]:port; without a host only
+  ///                 local connections are accepted
+  /// Throws std::runtime_error if it cannot listen there.
+  explicit TcpServer(const std::string &address);
+
+  /// The port listened on.
+  int port() const;
+  size_t clients() const { return clients_.size(); }
+
+  /// Append the descriptors poll() shall watch.
+  void watch(std::vector<pollfd> &set) const;
+  /// Handle the entries watch() appended, after poll().
+  /// \return notes about consumers that came or went
+  std::vector<std::string> handle(const pollfd *set, size_t size);
+  /// Queue and send to every consumer.
+  /// \return notes about consumers that were disconnected
+  std::vector<std::string> send(const uint8_t *data, size_t size);
+
+private:
+  struct Client {
+    Descriptor fd;
+    std::string name;
+    std::vector<uint8_t> pending;
+  };
+  /// \return false if the consumer is gone
+  static bool flush(Client &client);
+
+  Descriptor server_;
+  std::vector<std::unique_ptr<Client>> clients_;
 };
 
 } // namespace app

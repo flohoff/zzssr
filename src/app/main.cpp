@@ -18,6 +18,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 
 #include <getopt.h>
 #include <poll.h>
@@ -33,6 +34,8 @@ const char *const kUsage =
   --rate HZ            position reports per second: 1, 2, 5, 10 or 20
   --gnss LIST          systems to track and correct, others are disabled, e.g.
                        gps,glonass,galileo,beidou,qzss
+  --serve [HOST:]PORT  pass the receiver's data on to TCP clients; HOST
+                       defaults to 127.0.0.1, 0.0.0.0 allows all
   --no-setup           neither identify nor configure the receiver
   --antex FILE         satellite antennas (igs20.atx)
   --datum FILE         datum definitions (etrf_adv-itrf.dat)
@@ -74,7 +77,7 @@ struct Options {
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
   zzssr::Severity level = zzssr::Severity::Info;
-  std::string logFile, record;
+  std::string logFile, record, serve;
   double status = 10;
 };
 
@@ -104,6 +107,7 @@ std::optional<Options> parse(int argc, char **argv) {
                                  {"log-file", required_argument, nullptr, 'f'},
                                  {"status", required_argument, nullptr, 's'},
                                  {"record", required_argument, nullptr, 'w'},
+                                 {"serve", required_argument, nullptr, 't'},
                                  {"help", no_argument, nullptr, 'h'},
                                  {nullptr, 0, nullptr, 0}};
   Options o;
@@ -172,6 +176,9 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'w':
       o.record = optarg;
       break;
+    case 't':
+      o.serve = optarg;
+      break;
     case 's':
       o.status = *v;
       break;
@@ -218,6 +225,15 @@ int run(const Options &o, app::StreamLogger &log) {
     dropping = dropped;
   });
   app::UnixListener dab(o.dab);
+  std::unique_ptr<app::TcpServer> server;
+  if (!o.serve.empty()) {
+    server = std::make_unique<app::TcpServer>(o.serve);
+    log.log(Severity::Info, "serve", "receiver data on TCP " + o.serve);
+  }
+  auto serving = [&](const std::vector<std::string> &notes) {
+    for (const std::string &note : notes)
+      log.log(Severity::Info, "serve", note);
+  };
   app::Recorder recorder;
   if (!o.record.empty()) {
     recorder.open(o.record);
@@ -236,6 +252,7 @@ int run(const Options &o, app::StreamLogger &log) {
   bool connected = false; // the receiver link is open
   bool silent = false;    // reopened for lack of data, none since
   uint8_t buffer[4096];
+  std::vector<pollfd> watch;
   while (!stop) {
     double now = monotonic();
     // The link can close on reading or writing: unplugged, or the connection
@@ -268,16 +285,19 @@ int run(const Options &o, app::StreamLogger &log) {
       retry = now + kReopen;
     }
 
-    pollfd watch[3] = {
+    watch = {
         {dab.listenFd(), POLLIN, 0},
         {dab.clientFd(), POLLIN, 0}, // ignored by poll() while -1
         {receiver.fd(),
          static_cast<short>(POLLIN | (receiver.writePending() ? POLLOUT : 0)),
          0}};
+    if (server)
+      server->watch(watch);
     double wait = 0.2;
     if (auto deadline = engine.nextDeadline())
       wait = std::clamp(*deadline - now, 0.0, wait);
-    if (::poll(watch, 3, static_cast<int>(std::ceil(wait * 1000))) < 0)
+    if (::poll(watch.data(), watch.size(),
+               static_cast<int>(std::ceil(wait * 1000))) < 0)
       continue; // a signal
     now = monotonic();
 
@@ -296,16 +316,24 @@ int run(const Options &o, app::StreamLogger &log) {
       size_t n = receiver.read(buffer, sizeof buffer);
       record("rover", buffer, n);
       engine.receiverInput(buffer, n, now);
+      if (server && n)
+        serving(server->send(buffer, n));
       if (n) {
         lastData = now;
         silent = false;
       }
     }
 
+    if (server)
+      serving(server->handle(watch.data() + 3, watch.size() - 3));
+
     engine.poll(now);
     if (o.status > 0 && now >= report) {
       for (const std::string &line : app::describe(engine.state(now)))
         log.log(Severity::Info, "status", line);
+      if (server)
+        log.log(Severity::Info, "status",
+                "serve     " + std::to_string(server->clients()) + " clients");
       if (recorder.active())
         log.log(Severity::Info, "status",
                 "recorded  " + std::to_string(recorder.bytes()) + " bytes");

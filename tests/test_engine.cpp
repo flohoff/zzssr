@@ -373,6 +373,50 @@ TEST_CASE("unix listener", "[app]") {
   rmdir(dir.c_str());
 }
 
+TEST_CASE("serving the receiver data over TCP", "[app]") {
+  CHECK_THROWS(app::TcpServer(""));
+  CHECK_THROWS(app::TcpServer("port"));
+  CHECK_THROWS(app::TcpServer("70000"));
+  CHECK_THROWS(app::TcpServer(":2000"));
+
+  app::TcpServer server("0"); // any free port
+  CHECK_THROWS(app::TcpServer(std::to_string(server.port())));
+  auto serve = [&] {
+    std::vector<pollfd> set;
+    server.watch(set);
+    poll(set.data(), set.size(), 100);
+    return server.handle(set.data(), set.size());
+  };
+  app::ReceiverLink client("tcp:127.0.0.1:" + std::to_string(server.port()),
+                           115200);
+  REQUIRE(client.open().empty());
+  CHECK(serve().size() == 1);
+  REQUIRE(server.clients() == 1);
+
+  const uint8_t data[] = {'$', 'G', 0, 0xD3};
+  CHECK(server.send(data, 4).empty());
+  pollfd readable{client.fd(), POLLIN, 0};
+  REQUIRE(poll(&readable, 1, 1000) == 1);
+  uint8_t got[8];
+  REQUIRE(client.read(got, sizeof got) == 4);
+  CHECK(std::equal(data, data + 4, got));
+
+  // input is discarded, a closed connection noticed
+  CHECK(client.send(data, 4));
+  CHECK(serve().empty());
+  client.close();
+  CHECK(serve().size() == 1);
+  CHECK(server.clients() == 0);
+
+  // a consumer that does not read is dropped
+  REQUIRE(client.open().empty());
+  serve();
+  std::vector<uint8_t> block(4096);
+  for (int i = 0; i < 10000 && server.clients(); ++i)
+    server.send(block.data(), block.size());
+  CHECK(server.clients() == 0);
+}
+
 TEST_CASE("receiver link addresses and failures", "[app]") {
   CHECK_THROWS(app::ReceiverLink("/dev/null", 1234));
   CHECK_THROWS(app::ReceiverLink("tcp:host", 115200));
