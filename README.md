@@ -109,6 +109,55 @@ No files, sockets, threads or clocks inside.
 
 `src/app` is the Linux program around it.
 
+## ESP32-C5 measurements
+
+2026-12-03: ESP32-C5HR8 (RISC-V, 240 MHz, one core, software `double`), 8 MB
+quad PSRAM at 80 MHz, ESP-IDF 6.1.1, `-O2`. Library only, 300 s of a recording
+replayed from flash, no Wi-Fi or Bluetooth.
+
+| | |
+|---|---|
+| Per epoch (1 Hz) | 0.87 s average, 0.95 s worst |
+| CPU, all work | 77 % |
+| DAB input, per chunk | 8.9 ms average, 81 ms worst |
+| Start, trimmed antenna file | 0.54 s |
+| PSRAM | 3.2 MB after 300 s |
+| Stack | 8.9 KB |
+| Image | 1.1 MB without the embedded test data |
+
+Software `double` in us: add 0.40, mul 0.33, div 1.1, sqrt 3.6, sin 10.4,
+atan2 13.9, exp 10.7, pow 38.7.
+
+- Code and phase of all 15920 observations identical to the PC, with the clock
+  not set.
+- Compiles unmodified; needs `CONFIG_COMPILER_CXX_EXCEPTIONS=y`.
+- Needs `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0`: every `shared_ptr` creates a
+  FreeRTOS mutex in internal RAM; with the default setting that RAM ran out and
+  the program crashed.
+- Antenna file reduced to 286 KB: satellites without end date, no azimuth rows.
+
+## Possible optimizations
+
+None of these is implemented. Shares are from a profile on the PC.
+
+CPU:
+
+- Grid point distances once per epoch instead of per satellite
+  (`grid_interpolation.cpp`): `hypot` is 20 %, the interpolation 11 %.
+- Fewer orbit evaluations: about 360 `eph2pos` and 990 `glorbit` calls per
+  epoch.
+- Hot data in internal RAM, faster PSRAM clock: untested.
+
+Memory:
+
+- Correction history 300 s -> 90 s: 0.9 MB less on the PC, output of one
+  recording identical; less margin for reception gaps.
+- Own small state instead of two RTKLIB `rtcm_t`: about 2 MB less on the PC.
+- Antenna patterns in flash: 0.2-0.4 MB less RAM on the PC.
+- Without the RTKLIB geoid table: 261 KB less flash; only needed outside
+  `kGeoid`.
+- `shared_ptr` without a mutex: less internal RAM.
+
 ## Tools
 
     tools/record -t 2400 s.rec dab=unix:/sapos/dab rover=serial:/dev/ttyUSB0
