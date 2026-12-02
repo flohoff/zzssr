@@ -10,6 +10,7 @@
 #include "ssrz/signals.hpp"
 #include "support_eph.hpp"
 
+#include <malloc.h>
 #include <sstream>
 
 using namespace testing;
@@ -352,6 +353,30 @@ TEST_CASE("RTCM frames of all four systems", "[rtcm]") {
                          {ssrz::signalBit(ssrz::BDS, "6I"), 2.2e7, 9.3e7}}}});
   CHECK(frameTypes(out) ==
         std::vector<int>{1006, 1008, 1033, 1230, 1074, 1084, 1094, 1124});
+}
+
+TEST_CASE("the GLONASS biases are zero, not leftover memory", "[rtcm]") {
+  // glibc fills all memory it hands out with a pattern
+  struct Perturb {
+    Perturb() { mallopt(M_PERTURB, 0xA5); }
+    ~Perturb() { mallopt(M_PERTURB, 0); }
+  } perturb;
+  rtcm::Encoder e;
+  Bytes out = e.encode(at(100), kStation, {observation(ssrz::GLO, 3)});
+  ssrz::FrameParser p;
+  p.feed(out.data(), out.size());
+  Bytes payload;
+  bool found = false;
+  while (p.next(payload, true)) {
+    if ((payload[0] << 4 | payload[1] >> 4) != 1230)
+      continue;
+    found = true;
+    REQUIRE(payload.size() == 12);
+    // type and station (24 bits), alignment flag and signal mask, four biases
+    CHECK(payload[3] == 0x0F);
+    CHECK(Bytes(payload.begin() + 4, payload.end()) == Bytes(8, 0));
+  }
+  CHECK(found);
 }
 
 TEST_CASE("a large system is spread over several messages", "[rtcm]") {

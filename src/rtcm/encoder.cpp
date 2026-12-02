@@ -21,7 +21,7 @@ constexpr const char *kReceiver = "ZZSSR";
 } // namespace
 
 struct Encoder::State {
-  rtcm_t rtcm;
+  rtcm_t rtcm{}; ///< cleared because init_rtcm() leaves some fields alone
   State() {
     if (!init_rtcm(&rtcm))
       throw std::bad_alloc();
