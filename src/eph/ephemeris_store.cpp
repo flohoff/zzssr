@@ -102,7 +102,7 @@ static void setGpsWeek(eph_t &e, const std::vector<uint8_t> &payload,
 
 /// RTKLIB's RTCM3 decoder with its (large) working state.
 struct EphemerisStore::Decoder {
-  rtcm_t rtcm;
+  rtcm_t rtcm{}; ///< cleared because init_rtcm() leaves some fields alone
   Decoder() {
     if (!init_rtcm(&rtcm))
       throw std::bad_alloc();
