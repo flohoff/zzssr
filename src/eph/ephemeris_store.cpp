@@ -72,6 +72,34 @@ void Ephemeris::state(const gnss::GpsTime &t, double position[3],
     eph2pos(toRtk(t), &data_->eph, position, &clock, &variance);
 }
 
+/// Replace the week of a GPS ephemeris decoded by RTKLIB.
+///
+/// Message 1019 carries the week modulo 1024. RTKLIB completes it from the
+/// system clock, which a device may not have set, and then moves it by a week
+/// if that brings toe closer to the time of reception. With a wrong clock both
+/// steps go wrong, so both are repeated here from the week as sent.
+/// \param payload  the message, at least as long as RTKLIB requires
+static void setGpsWeek(eph_t &e, const std::vector<uint8_t> &payload,
+                       const gnss::GpsTime &reference) {
+  constexpr int kCycle = 1024;
+  constexpr double kHalfWeek = gnss::GpsTime::kWeek / 2;
+  // ten bits after message number (12) and satellite (6)
+  int sent = (payload[2] & 0x3F) << 4 | payload[3] >> 4;
+  // the week with these bits that is closest to the reference
+  int ahead = ((sent - reference.week()) % kCycle + kCycle) % kCycle;
+  int week = reference.week() + ahead - (ahead > kCycle / 2 ? kCycle : 0);
+  double age = reference.since(gnss::GpsTime::fromWeekTow(week, e.toes));
+  if (age > kHalfWeek)
+    ++week;
+  else if (age <= -kHalfWeek)
+    --week;
+  // toc belongs to the same week as toe
+  double toc = timediff(e.toc, gpst2time(e.week, 0));
+  e.week = week;
+  e.toe = gpst2time(week, e.toes);
+  e.toc = gpst2time(week, toc);
+}
+
 /// RTKLIB's RTCM3 decoder with its (large) working state.
 struct EphemerisStore::Decoder {
   rtcm_t rtcm;
@@ -134,6 +162,8 @@ bool EphemerisStore::add(const std::vector<uint8_t> &payload,
     data->geph = rtcm.nav.geph[prn - 1];
   else
     data->eph = rtcm.nav.eph[rtcm.ephsat - 1 + MAXSAT * rtcm.ephset];
+  if (data->sat.sys == ssrz::GPS)
+    setGpsWeek(data->eph, payload, reference);
 
   Ephemeris added{data};
   auto &list = history_[data->sat];

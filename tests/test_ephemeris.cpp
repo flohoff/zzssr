@@ -84,6 +84,41 @@ TEST_CASE("the week number is completed from the reference", "[ephemeris]") {
   CHECK(store.find({ssrz::GPS, 5}, k.iod, 8)->toe().week() == 2448);
 }
 
+TEST_CASE("the GPS week does not depend on the system clock", "[ephemeris]") {
+  // The message carries the week modulo 1024; RTKLIB completes it from its
+  // clock. A device without a set clock starts in 1970.
+  struct Clock {
+    explicit Clock(gtime_t utc) { timeset(utc); }
+    ~Clock() { timereset(); }
+  };
+  auto week = [](int sent, double toe, const GpsTime &reference) {
+    eph::EphemerisStore store;
+    Kepler k;
+    k.week = sent;
+    k.toe = k.toc = toe;
+    REQUIRE(store.add(rtcm1019(k), reference));
+    const eph::Ephemeris *e = store.find({ssrz::GPS, 5}, k.iod, 8);
+    CHECK(e->toe().tow() == toe);
+    CHECK(e->toc() == e->toe());
+    return e->toe().week();
+  };
+  const double unset[] = {1970, 1, 1, 0, 0, 0};
+  const double ahead[] = {2060, 1, 1, 0, 0, 0};
+  for (const double *date : {unset, ahead}) {
+    Clock clock(epoch2time(date));
+    CHECK(week(2447, 7200, at(7000)) == 2447);
+    // next and previous week
+    CHECK(week(2448, 0, at(604000, 2447)) == 2448);
+    CHECK(week(2447, 604784, at(100, 2448)) == 2447);
+    // a week number that does not match its toe yet
+    CHECK(week(2447, 0, at(604000, 2447)) == 2448);
+    CHECK(week(2448, 604784, at(100, 2448)) == 2447);
+    // on both sides of a rollover of the ten bits
+    CHECK(week(3072, 0, at(604000, 3071)) == 3072);
+    CHECK(week(3071, 604784, at(100, 3072)) == 3071);
+  }
+}
+
 TEST_CASE("Galileo IODs are matched by their low bits", "[ephemeris]") {
   eph::EphemerisStore store;
   Kepler k;
