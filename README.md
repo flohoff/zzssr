@@ -109,31 +109,39 @@ No files, sockets, threads or clocks inside.
 
 `src/app` is the Linux program around it.
 
-## ESP32-C5 measurements
+## ESP32 measurements
 
-2026-12-03: ESP32-C5HR8 (RISC-V, 240 MHz, one core, software `double`), 8 MB
-quad PSRAM at 80 MHz, ESP-IDF 6.1.1, `-O2`. Library only, 300 s of a recording
-replayed from flash, no Wi-Fi or Bluetooth.
+Library only, 300 s of a recording replayed from flash, no Wi-Fi or Bluetooth.
+ESP-IDF 6.1.1, `-O2`. Both chips compute `double` in software.
 
-| | |
-|---|---|
-| Per epoch (1 Hz) | 0.87 s average, 0.95 s worst |
-| CPU, all work | 77 % |
-| DAB input, per chunk | 8.9 ms average, 81 ms worst |
-| Start, trimmed antenna file | 0.54 s |
-| PSRAM | 3.2 MB after 300 s |
-| Stack | 8.9 KB |
-| Image | 1.1 MB without the embedded test data |
+| | ESP32-C5HR8 | ESP32-P4 rev 3.2 |
+|---|---|---|
+| Measured | 2026-12-03 | 2026-12-03 |
+| CPU | RISC-V, 1 core, 240 MHz, no FPU | RISC-V, 2 cores, 400 MHz, single precision FPU |
+| PSRAM | 8 MB quad, 80 MHz | 32 MB hex, 200 MHz |
+| Per epoch (1 Hz) | 0.87 s average, 0.95 s worst | 0.48 s average, 0.53 s worst |
+| CPU, all work, one core | 77 % | 42 % |
+| DAB input, per chunk | 8.9 ms average, 81 ms worst | 2.8 ms average, 26 ms worst |
+| Start, trimmed antenna file | 0.54 s | 0.30 s |
+| PSRAM used | 3.2 MB after 300 s | 3.2 MB after 300 s |
+| Stack | 8.9 KB | 9.0 KB |
+| Image | 1.1 MB without the embedded test data | 1.1 MB without the embedded test data |
 
-Software `double` in us: add 0.40, mul 0.33, div 1.1, sqrt 3.6, sin 10.4,
-atan2 13.9, exp 10.7, pow 38.7.
+`double` operations in us:
 
-- Code and phase of all 15920 observations identical to the PC, with the clock
-  not set.
+| | add | mul | div | sqrt | sin | atan2 | exp | pow |
+|---|---|---|---|---|---|---|---|---|
+| C5 | 0.40 | 0.33 | 1.1 | 3.6 | 10.4 | 13.9 | 10.7 | 38.7 |
+| P4 | 0.24 | 0.20 | 0.75 | 2.2 | 6.2 | 8.6 | 6.4 | 23.3 |
+
+- The P4 is 1.8 times faster per epoch at 1.67 times the clock; the engine uses
+  one of its two cores.
+- Output with the clock not set: C5 code and phase of all 15920 observations
+  identical to the PC; P4 (after the fix of message 1230) the whole RTCM stream.
 - Compiles unmodified; needs `CONFIG_COMPILER_CXX_EXCEPTIONS=y`.
 - Needs `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0`: every `shared_ptr` creates a
   FreeRTOS mutex in internal RAM; with the default setting that RAM ran out and
-  the program crashed.
+  the program crashed (C5).
 - Antenna file reduced to 286 KB: satellites without end date, no azimuth rows.
 
 ## Possible optimizations
