@@ -39,6 +39,9 @@ struct BuildStats {
   int noAtmosphere = 0;  ///< not covered by the atmosphere corrections
   /// The satellites left out and why, in words.
   std::vector<std::pair<ssrz::SatId, std::string>> leftOut;
+  /// The ones among them that lack only an ionosphere value: orbit, clock and
+  /// bias are fine, which is all an output without atmosphere needs.
+  std::vector<ssrz::SatId> noIonosphere;
 };
 
 struct ObservationOptions {

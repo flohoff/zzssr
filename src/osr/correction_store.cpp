@@ -1,4 +1,5 @@
 #include "osr/correction_store.hpp"
+#include "osr/grid_interpolation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -165,7 +166,8 @@ void CorrectionStore::addHighRate(const ssrz::HighRate &m) {
 }
 
 bool CorrectionStore::complete(const AtmosphereSet &set, const ssrz::SatId &sat,
-                               const gnss::LatLonHeight &at) const {
+                               const gnss::LatLonHeight &at,
+                               GridFailure *why) const {
   const ssrz::Metadata &m = set.metadata;
   if ((m.vtec && !set.vtec) || (m.regTropo && !set.regionalTropo) ||
       (m.regIono && !set.regionalIono.count(sat)))
@@ -190,8 +192,22 @@ bool CorrectionStore::complete(const AtmosphereSet &set, const ssrz::SatId &sat,
   auto data = set.grids.find(nearest);
   if (data == set.grids.end())
     return false;
-  return (!m.gridIono || data->second.iono.count(sat)) &&
-         (!m.gridTropo || !data->second.tropo.empty());
+  if (!((!m.gridIono || data->second.iono.count(sat)) &&
+        (!m.gridTropo || !data->second.tropo.empty())))
+    return false;
+  // The values must also give a result where the ionosphere is evaluated,
+  // else the satellite would be unusable although the set looks complete.
+  if (m.gridIono) {
+    std::vector<GridValues> candidates;
+    for (const auto &[id, g] : set.grids) {
+      auto values = g.iono.find(sat);
+      candidates.push_back(
+          {g.grid.get(), values != g.iono.end() ? &values->second : nullptr});
+    }
+    if (!interpolate(candidates, at, kMaxStationDistance, why))
+      return false;
+  }
+  return true;
 }
 
 std::vector<ssrz::SatId> CorrectionStore::satellites() const {
@@ -201,21 +217,28 @@ std::vector<ssrz::SatId> CorrectionStore::satellites() const {
   return all;
 }
 
-CorrectionStore::Usable
-CorrectionStore::usable(const ssrz::SatId &sat, const gnss::GpsTime &t,
-                        const gnss::LatLonHeight &at, double minAge,
-                        double maxAge) const {
+CorrectionStore::Usable CorrectionStore::usable(const ssrz::SatId &sat,
+                                                const gnss::GpsTime &t,
+                                                const gnss::LatLonHeight &at,
+                                                double minAge,
+                                                double maxAge) const {
   const auto &lows = lowRates(sat);
+  GridFailure skipped = GridFailure::None;
   for (auto it = lows.rbegin(); it != lows.rend(); ++it) {
     if (t.since(it->time) < minAge)
       continue;
     if (t.since(it->time) > maxAge)
       break;
     const AtmosphereSet *a = atmosphere(it->time);
-    if (a && complete(*a, sat, at))
+    GridFailure why = GridFailure::None;
+    if (a && complete(*a, sat, at, &why))
       return {&*it, a};
+    if (skipped == GridFailure::None)
+      skipped = why; // the first one found, newest first
   }
-  return {};
+  Usable none;
+  none.skipped = skipped;
+  return none;
 }
 
 const LowRateEntry *CorrectionStore::lowRate(const ssrz::SatId &sat,

@@ -375,7 +375,7 @@ bool Generator::atmosphere(const std::vector<Satellite> &sats, System system,
 
   std::vector<IonosphereSatellite> ions;
   for (const Satellite &s : sats) {
-    if (s.system != system)
+    if (s.system != system || !s.set)
       continue;
     // the slant ionosphere at every node, seen from there
     std::vector<double> value(n, NAN);
@@ -416,7 +416,7 @@ bool Generator::atmosphere(const std::vector<Satellite> &sats, System system,
             [](const auto &x, const auto &y) { return x.id < y.id; });
   a.ionosphere = std::move(ions);
   for (const Satellite &s : sats)
-    if (s.system == system) {
+    if (s.system == system && s.set) {
       a.troposphere = troposphere(s, rover, t);
       break;
     }
@@ -448,6 +448,23 @@ std::vector<uint8_t> Generator::epoch(const convert::Epoch &epoch,
       continue;
     sats.push_back({o.sat, system, use.low, corrections_.highRate(*use.low, t),
                     e, use.atmosphere});
+  }
+  // Satellites without an ionosphere value are still corrected in orbit,
+  // clock and bias; they get no atmosphere of their own.
+  for (const ssrz::SatId &id : epoch.stats.noIonosphere) {
+    System system;
+    if (!systemOf(id.sys, system) ||
+        (system == System::BDS && beidouGeostationary(id.id)))
+      continue;
+    const osr::LowRateEntry *low = corrections_.lowRate(id, t, 120);
+    if (!low)
+      continue;
+    const eph::Ephemeris *e =
+        ephemerides_.find(id, low->data.iod, low->iodBits);
+    if (!e || !e->healthy())
+      continue;
+    sats.push_back(
+        {id, system, low, corrections_.highRate(*low, t), e, nullptr});
   }
   if (sats.empty())
     return out;

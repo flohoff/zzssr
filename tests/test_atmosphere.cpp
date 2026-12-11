@@ -473,6 +473,50 @@ TEST_CASE("a set keeps the grid it was computed for", "[store][atmosphere]") {
   CHECK(s.store.atmosphere(at(59580))->grids.at(3).grid->iod == 3);
 }
 
+TEST_CASE("a set whose grid values are all invalid is not complete",
+          "[store][atmosphere]") {
+  Scene s;
+  s.meta.gridIono = ssrz::GridIonoMeta{};
+  const double invalid = std::nan("");
+  const gnss::LatLonHeight here{radians(52), radians(8), 100};
+  for (int tag : {150, 180}) {
+    s.add(ssrz::Vtec{tag, {3}});
+    s.add(ssrz::RegTropo{tag, {{1, {}, {}}}});
+  }
+  s.add(s.gridIono(150));
+  s.add(ssrz::GridIono{
+      180, 3, 2, {{{ssrz::GPS, 5}, {invalid, invalid, invalid}}}});
+  const ssrz::SatId sat{ssrz::GPS, 5};
+  CHECK(s.store.complete(*s.store.atmosphere(at(59550)), sat, here));
+  osr::GridFailure why = osr::GridFailure::None;
+  CHECK_FALSE(
+      s.store.complete(*s.store.atmosphere(at(59580)), sat, here, &why));
+  CHECK(why == osr::GridFailure::AllInvalid);
+}
+
+TEST_CASE("grid interpolation says why it has no value", "[grid]") {
+  ssrz::Grid g = grid(3, {{51, 7}, {53, 7}, {52, 10}});
+  const gnss::LatLonHeight here{radians(52), radians(8), 100};
+  osr::GridFailure why;
+  std::vector<double> good{1, 1, 1}, bad{std::nan(""), std::nan(""), 2},
+      invalid{std::nan(""), std::nan(""), std::nan("")}, shorter{1, 1};
+  CHECK(osr::interpolate({{&g, &good}}, here, osr::kMaxStationDistance, &why));
+  CHECK(why == osr::GridFailure::None);
+  CHECK_FALSE(osr::interpolate({}, here, osr::kMaxStationDistance, &why));
+  CHECK(why == osr::GridFailure::NoStation);
+  CHECK_FALSE(
+      osr::interpolate({{&g, nullptr}}, here, osr::kMaxStationDistance, &why));
+  CHECK(why == osr::GridFailure::NoValues);
+  CHECK_FALSE(
+      osr::interpolate({{&g, &shorter}}, here, osr::kMaxStationDistance, &why));
+  CHECK(why == osr::GridFailure::WrongSize);
+  CHECK_FALSE(
+      osr::interpolate({{&g, &invalid}}, here, osr::kMaxStationDistance, &why));
+  CHECK(why == osr::GridFailure::AllInvalid);
+  CHECK(osr::interpolate({{&g, &bad}}, here));
+  CHECK(std::string(osr::describe(why)).size() > 0);
+}
+
 TEST_CASE("old atmosphere sets are dropped", "[store][atmosphere]") {
   Scene s;
   for (int i = 0; i < 40; ++i) {

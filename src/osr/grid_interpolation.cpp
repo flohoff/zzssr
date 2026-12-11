@@ -62,9 +62,27 @@ double fit(const GridValues &g, const gnss::LatLonHeight &at) {
 
 } // namespace
 
+const char *describe(GridFailure why) {
+  switch (why) {
+  case GridFailure::NoStation:
+    return "no grid station in range";
+  case GridFailure::NoValues:
+    return "the nearest grid has no values for the satellite";
+  case GridFailure::WrongSize:
+    return "the grid values do not fit the grid points";
+  case GridFailure::AllInvalid:
+    return "all values of the nearest grid are invalid";
+  default:
+    return "";
+  }
+}
+
 std::optional<double> interpolate(const std::vector<GridValues> &grids,
                                   const gnss::LatLonHeight &at,
-                                  double maxDistance) {
+                                  double maxDistance, GridFailure *why) {
+  GridFailure none;
+  GridFailure &reason = why ? *why : none;
+  reason = GridFailure::None;
   // The grid is chosen by its geometry alone. If it has no value for this
   // satellite, values from farther away are not borrowed.
   const GridValues *best = nullptr;
@@ -82,11 +100,22 @@ std::optional<double> interpolate(const std::vector<GridValues> &grids,
       }
     }
   }
-  if (!best || !best->values || best->values->size() != best->grid->numPoints())
+  if (!best) {
+    reason = GridFailure::NoStation;
     return std::nullopt;
+  }
+  if (!best->values) {
+    reason = GridFailure::NoValues;
+    return std::nullopt;
+  }
+  if (best->values->size() != best->grid->numPoints()) {
+    reason = GridFailure::WrongSize;
+    return std::nullopt;
+  }
   for (double v : *best->values)
     if (!std::isnan(v))
       return fit(*best, at);
+  reason = GridFailure::AllInvalid;
   return std::nullopt;
 }
 

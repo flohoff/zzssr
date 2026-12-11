@@ -24,7 +24,11 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
   const osr::AtmosphereSet *set = use.atmosphere;
   if (!low) {
     ++stats.noCorrections;
-    stats.leftOut.emplace_back(sat, "no usable corrections");
+    stats.leftOut.emplace_back(sat,
+                               use.skipped == osr::GridFailure::None
+                                   ? std::string("no usable corrections")
+                                   : std::string("no usable corrections, ") +
+                                         osr::describe(use.skipped));
     return std::nullopt;
   }
 
@@ -62,10 +66,12 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
   if ((set->metadata.gridIono && !iono.gridded) ||
       (set->metadata.regIono && !iono.regional)) {
     ++stats.noAtmosphere;
-    stats.leftOut.emplace_back(sat,
-                               set->metadata.gridIono && !iono.gridded
-                                   ? "no value in the ionosphere grid"
-                                   : "no value in the regional ionosphere");
+    stats.noIonosphere.push_back(sat);
+    stats.leftOut.emplace_back(
+        sat, set->metadata.gridIono && !iono.gridded
+                 ? std::string("no value in the ionosphere grid: ") +
+                       osr::describe(iono.gridFailure)
+                 : std::string("no value in the regional ionosphere"));
     return std::nullopt;
   }
 

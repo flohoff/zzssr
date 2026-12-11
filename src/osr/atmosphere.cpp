@@ -59,7 +59,8 @@ Ionosphere ionosphere(const AtmosphereSet &set, const SatelliteState &state,
     grids.push_back(
         {g.grid.get(), values != g.iono.end() ? &values->second : nullptr});
   }
-  if (auto vertical = interpolate(grids, gnss::toGeodetic(receiver)))
+  if (auto vertical = interpolate(grids, gnss::toGeodetic(receiver),
+                                  kMaxStationDistance, &iono.gridFailure))
     iono.gridded = *vertical * gridMapping(receiver, state.seen);
   return iono;
 }

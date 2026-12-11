@@ -5,6 +5,7 @@
 
 #include "eph/ephemeris_store.hpp"
 #include "osr/correction_store.hpp"
+#include "osr/grid_interpolation.hpp"
 #include "osr/satellite.hpp"
 #include "osr/troposphere.hpp"
 
@@ -16,6 +17,7 @@ namespace osr {
 /// sends but that has no value here is empty.
 struct Ionosphere {
   std::optional<double> global, regional, gridded;
+  GridFailure gridFailure = GridFailure::None; ///< why `gridded` is empty
   double total() const {
     return global.value_or(0) + regional.value_or(0) + gridded.value_or(0);
   }

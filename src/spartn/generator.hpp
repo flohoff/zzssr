@@ -97,7 +97,7 @@ private:
     const osr::LowRateEntry *low;
     const osr::HighRateEntry *high;
     const eph::Ephemeris *ephemeris;
-    const osr::AtmosphereSet *set;
+    const osr::AtmosphereSet *set; ///< none: only orbit, clock and bias
   };
   /// How long things have been free of jumps, per satellite.
   struct Track {

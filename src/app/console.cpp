@@ -147,12 +147,8 @@ std::vector<std::string> describe(const zzssr::State &s) {
                            "ephemeris, %d no atmosphere, %d low",
                            o.noCorrections, o.noEphemeris, o.noAtmosphere,
                            o.belowMask));
-  if (!o.leftOut.empty()) {
-    std::string names;
-    for (const std::string &s : o.leftOut)
-      names += (names.empty() ? "" : ", ") + s;
-    lines.push_back("          " + names);
-  }
+  for (const std::string &s : o.leftOut)
+    lines.push_back("            " + s);
 
   const zzssr::RoverState &r = s.rover;
   if (!r.known) {

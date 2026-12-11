@@ -27,11 +27,24 @@ struct GridValues {
   const std::vector<double> *values; ///< per grid point, NaN if invalid
 };
 
+/// Why a grid gave no value.
+enum class GridFailure {
+  None,
+  NoStation, ///< no grid station within range
+  NoValues,  ///< the nearest grid has nothing for this satellite
+  WrongSize, ///< the values do not fit the grid points
+  AllInvalid ///< every value of the nearest grid is invalid
+};
+
+/// The reason in words.
+const char *describe(GridFailure why);
+
 /// Interpolate to `at` (geodetic) on the grid whose station is closest. Nothing
 /// if that station is out of range or the grid has no valid value. All grids
 /// that could be the closest one should be passed, with or without values.
 std::optional<double> interpolate(const std::vector<GridValues> &grids,
                                   const gnss::LatLonHeight &at,
-                                  double maxDistance = kMaxStationDistance);
+                                  double maxDistance = kMaxStationDistance,
+                                  GridFailure *why = nullptr);
 
 } // namespace osr

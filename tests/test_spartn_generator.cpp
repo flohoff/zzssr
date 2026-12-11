@@ -247,6 +247,24 @@ TEST_CASE("a satellite left out is named with its reason", "[convert]") {
   CHECK(epoch->stats.leftOut[0].second == "below the elevation mask");
 }
 
+TEST_CASE("a satellite without ionosphere is sent without atmosphere",
+          "[spartn][generator]") {
+  Scene s;
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  // as if the builder had left the satellite out for its ionosphere only
+  epoch->observations.clear();
+  epoch->stats.noIonosphere = {{ssrz::GPS, 5}};
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  auto all = frames(g.epoch(*epoch, s.fix.position));
+  REQUIRE(all.size() == 1);
+  CHECK(all[0].type == spartn::kOrbitClockBias);
+  spartn::Ocb ocb = spartn_test::decodeOcb(spartn::System::GPS, all[0].payload);
+  REQUIRE(ocb.satellites.size() == 1);
+  CHECK(ocb.satellites[0].id == 5);
+  CHECK_FALSE(g.stats().atmosphere);
+}
+
 TEST_CASE("only GPS, GLONASS, Galileo and BeiDou are sent",
           "[spartn][generator]") {
   Scene s;

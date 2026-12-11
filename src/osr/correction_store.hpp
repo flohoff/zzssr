@@ -8,6 +8,7 @@
 
 #include "common/geodesy.hpp"
 #include "common/gps_time.hpp"
+#include "osr/grid_interpolation.hpp"
 #include "ssrz/decoder.hpp"
 
 #include <deque>
@@ -109,8 +110,9 @@ public:
   /// Whether every part of the interval's atmosphere that the satellite needs
   /// at the position has arrived: global and regional ionosphere, regional
   /// troposphere, and the gridded values of the grid nearest to the position.
+  /// \param why  if given, the reason when the grid values are unusable
   bool complete(const AtmosphereSet &set, const ssrz::SatId &sat,
-                const gnss::LatLonHeight &at) const;
+                const gnss::LatLonHeight &at, GridFailure *why = nullptr) const;
 
   /// The corrections to use for a satellite at time t: the newest low rate set
   /// of which every part has arrived, within the age limits [s]. Mixing an
@@ -119,6 +121,9 @@ public:
   struct Usable {
     const LowRateEntry *low = nullptr;
     const AtmosphereSet *atmosphere = nullptr;
+    /// Without a result: why the newest set was skipped, if it was for its
+    /// grid values.
+    GridFailure skipped = GridFailure::None;
   };
   Usable usable(const ssrz::SatId &sat, const gnss::GpsTime &t,
                 const gnss::LatLonHeight &at, double minAge,
