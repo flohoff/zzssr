@@ -16,7 +16,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <deque>
-#include <fstream>
 #include <set>
 #include <stdexcept>
 
@@ -83,8 +82,6 @@ struct Engine::Impl {
 #endif
   bool spartnSent = false;                       ///< the receiver gets SPARTN
   std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
-  double spartnOffset = 0, spartnContinuity = 0; ///< as configured
-  std::ofstream dump;                            ///< frames as sent
   bool rawDebug = false;                         ///< frames as hex
   double issueLogged = -1e9;                     ///< last issue number log
 
@@ -120,37 +117,7 @@ struct Engine::Impl {
   Impl(const Config &config, Logger &log, Output out)
       : logger(log), output(std::move(out)), outputDelay(config.outputDelay),
         setup(config.receiver, log, output) {
-    spartnOffset = config.spartnEpochOffset;
     rawDebug = config.spartnDebugRaw;
-    if (!config.spartnDump.empty()) {
-      dump.open(config.spartnDump, std::ios::binary | std::ios::trunc);
-      if (!dump)
-        throw std::runtime_error("cannot write " + config.spartnDump);
-    }
-    if (config.spartnZero)
-      note(Severity::Warning, "output",
-           "SPARTN corrections are sent as zero (--spartn-zero)");
-    if (config.spartnNoIonosphere || config.spartnNoTroposphere)
-      note(Severity::Warning, "output",
-           std::string("SPARTN atmosphere without the ") +
-               (config.spartnNoIonosphere ? "ionosphere" : "") +
-               (config.spartnNoIonosphere && config.spartnNoTroposphere
-                    ? " and the "
-                    : "") +
-               (config.spartnNoTroposphere ? "troposphere" : ""));
-    if (config.spartnConstant)
-      note(Severity::Warning, "output",
-           "SPARTN atmosphere with constant polynomials only");
-    if (config.spartnGadOnly)
-      note(Severity::Warning, "output", "SPARTN area definition only");
-    if (config.spartnNoGad)
-      note(Severity::Warning, "output", "SPARTN without area definition");
-    if (config.spartnEmptyHpac)
-      note(Severity::Warning, "output", "SPARTN atmosphere without content");
-    if (config.spartnNoAtmosphere)
-      note(Severity::Warning, "output",
-           "SPARTN without area and atmosphere (--spartn-no-atmosphere)");
-    spartnContinuity = config.spartnContinuity;
     convert::DatumTransform datum;
     if (config.ssrDatum != config.refDatum) {
       if (!config.datums)
@@ -165,8 +132,7 @@ struct Engine::Impl {
     }
     convert::ConverterOptions options;
     options.stationOffset = config.stationOffset;
-    options.epochOffset =
-        config.spartn ? config.spartnEpochOffset : config.epochOffset;
+    options.epochOffset = config.spartn ? 0.0 : config.epochOffset;
     options.observation.elevationMask = config.elevationMask;
     if (config.receiver.selectSystems) {
       const GnssSelection &g = config.receiver.systems;
@@ -197,27 +163,6 @@ struct Engine::Impl {
 #ifdef ZZSSR_WITH_SPARTN
     if (config.spartn) {
       spartn::GeneratorOptions generator;
-      generator.initialContinuity = config.spartnContinuity;
-      generator.siou = config.spartnSiou;
-      generator.areaId = config.spartnArea;
-      generator.aiou = config.spartnAiou;
-      generator.spacing = config.spartnSpacing;
-      generator.nodes = config.spartnNodes;
-      generator.ure = config.spartnUre;
-      generator.ionosphereQuality = config.spartnIonoQuality;
-      generator.troposphereQuality = config.spartnTropoQuality;
-      generator.solutionId = config.spartnSolution;
-      generator.processorId = config.spartnProcessor;
-      generator.gradient = !config.spartnConstant;
-      generator.zero = config.spartnZero;
-      generator.atmosphereInterval = config.spartnAtmosphereInterval;
-      generator.atmosphereLag = config.spartnAtmosphereLag;
-      generator.hpac = !config.spartnGadOnly;
-      generator.gad = !config.spartnNoGad;
-      generator.emptyHpac = config.spartnEmptyHpac;
-      generator.ionosphere = !config.spartnNoIonosphere;
-      generator.troposphere = !config.spartnNoTroposphere;
-      generator.atmosphere = !config.spartnNoAtmosphere;
       spartn = std::make_unique<spartn::Generator>(
           converter->corrections(), converter->ephemerides(), generator);
     }
@@ -342,17 +287,10 @@ struct Engine::Impl {
       if (!spartnSent) {
         spartnSent = true;
         note(Severity::Info, "output",
-             format("sending SPARTN to the %s receiver, epoch %+.1f s from the "
-                    "GGA, continuity %.0f s assumed",
-                    setup.info().model.c_str(), spartnOffset,
-                    spartnContinuity));
+             format("sending SPARTN to the %s receiver",
+                    setup.info().model.c_str()));
       }
       frames = spartn->epoch(*e, d.fix.position);
-      if (dump.is_open()) {
-        dump.write(reinterpret_cast<const char *>(frames.data()),
-                   static_cast<std::streamsize>(frames.size()));
-        dump.flush();
-      }
       if (rawDebug)
         for (const std::string &line : spartn::hexdump(frames))
           note(Severity::Info, "spartn", "raw " + line);

@@ -54,7 +54,7 @@ if(SANITIZE)
 endif()
 target_link_libraries(rtklib PUBLIC m)
 
-option(ZZSSR_SPARTN "SSRZ to SPARTN conversion for u-blox receivers" OFF)
+option(ZZSSR_SPARTN "SSRZ to SPARTN conversion for u-blox receivers" ON)
 
 # Ephemerides and satellite corrections
 add_library(

@@ -42,19 +42,6 @@ struct GeneratorOptions {
   bool gradient = true;
   /// Send what the plane leaves at every node as a grid.
   bool grid = false;
-  /// For tests of the receiver: all orbit, clock and bias values are sent as
-  /// zero, the satellites and masks stay as they are.
-  bool zero = false;
-  /// Send the area definition and the atmosphere; off: orbit, clock, bias only.
-  bool atmosphere = true;
-  /// For tests of the receiver: leave one part of the atmosphere out.
-  bool ionosphere = true, troposphere = true;
-  /// For tests of the receiver: send the area definition (gad), the
-  /// atmosphere (hpac), or an atmosphere message without content (emptyHpac).
-  bool gad = true, hpac = true, emptyHpac = false;
-  /// The area and atmosphere messages are stamped this long before the epoch
-  /// [s]; 0 gives them the epoch's own time.
-  double atmosphereLag = 0;
   /// Atmosphere is sent this often [s].
   double atmosphereInterval = 10;
   /// Expected accuracy as the format codes it (0 = unknown).
