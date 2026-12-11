@@ -1,3 +1,19 @@
+zz-ssr (4) trixie; urgency=medium
+
+  * Use enum values instead of numeric constants
+  * Reset the X20 before SPARTN and add --spartn-debug
+  * Stamp SPARTN with the GGA time, add continuity and offset options
+  * Log pseudorange residuals and sent ephemeris issue numbers
+  * Write SPARTN biases in the order of their mask
+  * Add SPARTN identifier options and --spartn-debug-raw
+  * Add SPARTN test options and receiver diagnostics
+  * Default the SPARTN user range error to 2
+  * Send GLONASS in SPARTN
+  * Add Galileo E5 and E6 biases to SPARTN
+  * Remove the SPARTN test options, build SPARTN by default
+
+ -- Florian Lohoff <f@zz.de>  Fri, 11 Dec 2026 22:51:20 +0100
+
 zz-ssr (3) trixie; urgency=medium
 
   * Add measurements for ESP32-C5 and P4
