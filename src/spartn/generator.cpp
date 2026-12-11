@@ -121,6 +121,14 @@ bool beidouGeostationary(int id) { return id <= 5 || id >= 59; }
 
 } // namespace
 
+std::vector<std::pair<ssrz::SatId, int>> Generator::issued() const {
+  std::vector<std::pair<ssrz::SatId, int>> out;
+  for (const auto &[sat, track] : tracks_)
+    if (track.seen == latest_)
+      out.emplace_back(sat, track.iode);
+  return out;
+}
+
 Generator::Generator(const osr::CorrectionStore &corrections,
                      const eph::EphemerisStore &ephemerides,
                      const GeneratorOptions &options)
@@ -240,7 +248,7 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
       k.started = k.iodeSince = t;
       k.iode = o.iode;
     }
-    k.seen = t;
+    k.seen = latest_ = t;
     o.continuity = continuityIndicator(t.since(k.started));
     o.iodeContinuity = continuityIndicator(t.since(k.iodeSince));
 

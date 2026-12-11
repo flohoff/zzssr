@@ -81,6 +81,9 @@ public:
                              const gnss::LatLonHeight &rover);
 
   const GeneratorStats &stats() const { return stats_; }
+  /// The ephemeris issue number (IODE, IODnav, BDS IODC) given to each
+  /// satellite of the latest epoch; it must equal the receiver's own.
+  std::vector<std::pair<ssrz::SatId, int>> issued() const;
   /// The area in use, nothing before the first epoch.
   const std::optional<Area> &area() const { return area_; }
 
@@ -130,6 +133,7 @@ private:
   int aiou_ = 0;
   std::optional<gnss::GpsTime> areaChanged_, atmosphereSent_;
   std::map<ssrz::SatId, Track> tracks_;
+  gnss::GpsTime latest_; ///< the epoch of the latest messages
   std::map<std::pair<ssrz::SatId, int>, PhaseTrack> phaseTracks_;
 };
 

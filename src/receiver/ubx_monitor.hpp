@@ -43,6 +43,8 @@ private:
   std::map<std::string, Counts> counts_;    ///< by kind, since the summary
   std::map<std::string, std::string> last_; ///< last status by kind
   std::string signals_;                     ///< the latest UBX-NAV-SIG
+  /// The latest pseudorange residuals, a line per satellite system.
+  std::vector<std::string> residuals_;
   double summarised_ = -1;
 };
 

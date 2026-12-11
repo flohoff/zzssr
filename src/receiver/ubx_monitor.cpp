@@ -49,9 +49,15 @@ enum SigLayout : size_t {
   kSigFirst = 8,
   kSigBlock = 16,
   kSigGnss = 0,
+  kSigSv = 1,
+  kSigId = 2,
+  kSigResidual = 4,
   kSigSource = 8,
   kSigFlags = 10
 };
+/// prRes of a signal is a count of this many metres.
+constexpr double kResidualStep = 0.1;
+
 /// sigFlags of a signal.
 enum SigFlags : unsigned { kPrCorrUsed = 1u << 6, kCrCorrUsed = 1u << 7 };
 /// Number of satellite systems and correction sources that are told apart.
@@ -198,6 +204,7 @@ void UbxMonitor::signals(const std::vector<uint8_t> &p) {
     int source[kSources] = {};
   };
   Group groups[kGnssIds];
+  std::string residual[kGnssIds];
   for (size_t i = 0; i < count && kSigFirst + (i + 1) * kSigBlock <= p.size();
        ++i) {
     size_t at = kSigFirst + i * kSigBlock;
@@ -205,6 +212,10 @@ void UbxMonitor::signals(const std::vector<uint8_t> &p) {
     unsigned flags = u16(p, at + kSigFlags);
     if (gnss >= kGnssIds)
       continue;
+    int16_t raw = static_cast<int16_t>(u16(p, at + kSigResidual));
+    residual[gnss] +=
+        format("%s%d/%d %+.1f", residual[gnss].empty() ? "" : ", ",
+               p[at + kSigSv], p[at + kSigId], raw * kResidualStep);
     Group &g = groups[gnss];
     ++g.signals;
     if (source < kSources)
@@ -213,6 +224,12 @@ void UbxMonitor::signals(const std::vector<uint8_t> &p) {
     g.crCorr += (flags & kCrCorrUsed) != 0;
   }
   signals_.clear();
+  residuals_.clear();
+  for (size_t gnss = 0; gnss < kGnssIds; ++gnss)
+    if (!residual[gnss].empty())
+      residuals_.push_back(std::string("receiver pseudorange residuals ") +
+                           gnssName(gnss) +
+                           " (satellite/signal metres): " + residual[gnss]);
   for (size_t gnss = 0; gnss < kGnssIds; ++gnss) {
     const Group &g = groups[gnss];
     if (!g.signals)
@@ -305,6 +322,7 @@ std::vector<std::string> UbxMonitor::input(const uint8_t *data, size_t size,
     lines.push_back(
         "receiver signals: " +
         (signals_.empty() ? std::string("no UBX-NAV-SIG yet") : signals_));
+    lines.insert(lines.end(), residuals_.begin(), residuals_.end());
     counts_.clear();
   }
   return lines;

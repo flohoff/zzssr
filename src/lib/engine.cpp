@@ -83,6 +83,7 @@ struct Engine::Impl {
   bool spartnSent = false;                       ///< the receiver gets SPARTN
   std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
   double spartnOffset = 0, spartnContinuity = 0; ///< as configured
+  double issueLogged = -1e9;                     ///< last issue number log
 
   ssrz::FrameParser frames;
   io::LineSplitter lines;
@@ -294,9 +295,18 @@ struct Engine::Impl {
                     spartnContinuity));
       }
       frames = spartn->epoch(*e, d.fix.position);
-      if (monitor)
+      if (monitor) {
         for (const std::string &line : spartn::describe(frames))
           note(Severity::Info, "spartn", "sent " + line);
+        if (now - issueLogged >= receiver::UbxMonitor::kInterval) {
+          issueLogged = now;
+          std::string list;
+          for (const auto &[sat, iod] : spartn->issued())
+            list += " " + ssrz::satName(sat) + "=" + std::to_string(iod);
+          note(Severity::Info, "spartn",
+               "sent ephemeris issue numbers:" + list);
+        }
+      }
       // satellites the receiver cannot use are not worth an RTCM fallback
       if (frames.empty())
         return;

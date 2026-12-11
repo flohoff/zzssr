@@ -272,3 +272,18 @@ TEST_CASE("credited continuity is only given at the start",
       CHECK(p.continuity == expected);
   }
 }
+
+TEST_CASE("the issue numbers given are listed", "[spartn][generator]") {
+  Scene s;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  CHECK(g.issued().empty());
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  auto all = frames(g.epoch(*epoch, s.fix.position));
+  spartn::Ocb ocb =
+      spartn_test::decodeOcb(spartn::System::GPS, all.back().payload);
+  REQUIRE(ocb.satellites.size() == 1);
+  auto issued = g.issued();
+  REQUIRE(issued.size() == 1);
+  CHECK(issued[0].second == ocb.satellites[0].iode);
+}

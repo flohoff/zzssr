@@ -690,10 +690,15 @@ std::string cor(unsigned protocol, unsigned error, unsigned used, int type,
   return ubx(0x02, 0x34, p);
 }
 
-/// One UBX-NAV-SIG block: system, satellite, source and flags.
-std::string sig(int gnss, int source, unsigned flags) {
+/// One UBX-NAV-SIG block: system, satellite, source, flags and the
+/// pseudorange residual in tenths of a metre.
+std::string sig(int gnss, int source, unsigned flags, int sv = 0,
+                int residual = 0) {
   std::string b(16, '\0');
   b[0] = static_cast<char>(gnss);
+  b[1] = static_cast<char>(sv);
+  b[4] = static_cast<char>(residual & 0xFF);
+  b[5] = static_cast<char>(residual >> 8 & 0xFF);
   b[8] = static_cast<char>(source);
   b[10] = static_cast<char>(flags & 0xFF);
   b[11] = static_cast<char>(flags >> 8);
@@ -745,13 +750,14 @@ TEST_CASE("a summary of messages and signals follows now and then",
   receiver::UbxMonitor m;
   std::string payload(8, '\0');
   payload[5] = 3; // three signals
-  payload += sig(0, 1, 0x40) + sig(0, 0, 0) + sig(2, 7, 0xC0);
+  payload +=
+      sig(0, 1, 0x40, 5, 13) + sig(0, 0, 0, 7, -25) + sig(2, 7, 0xC0, 11, 0);
   std::string navSig = ubx(0x01, 0x43, payload);
   std::string used = cor(2, 1, 2, 0, 0), notUsed = cor(2, 1, 1, 0, 2);
   std::string all = navSig + used + used + notUsed;
   m.input(reinterpret_cast<const uint8_t *>(all.data()), all.size(), 0);
   auto lines = m.input(nullptr, 0, receiver::UbxMonitor::kInterval);
-  REQUIRE(lines.size() == 2);
+  REQUIRE(lines.size() == 4);
   CHECK(lines[0].find("SPARTN OCB GPS: 2 used") != std::string::npos);
   CHECK(lines[0].find("SPARTN OCB Galileo: 0 used, 1 NOT used") !=
         std::string::npos);
@@ -759,6 +765,11 @@ TEST_CASE("a summary of messages and signals follows now and then",
                       "carrier corrected 0)") != std::string::npos);
   CHECK(lines[1].find("Galileo 1 signals (SPARTN 1; code corrected 1, "
                       "carrier corrected 1)") != std::string::npos);
+  // the residuals of all satellites
+  CHECK(lines[2] == "receiver pseudorange residuals GPS (satellite/signal "
+                    "metres): 5/0 +1.3, 7/0 -2.5");
+  CHECK(lines[3] == "receiver pseudorange residuals Galileo "
+                    "(satellite/signal metres): 11/0 +0.0");
   // nothing in between, and silence is reported as such
   CHECK(m.input(nullptr, 0, receiver::UbxMonitor::kInterval + 1).empty());
   lines = m.input(nullptr, 0, 2 * receiver::UbxMonitor::kInterval);
