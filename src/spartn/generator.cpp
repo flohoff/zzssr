@@ -94,7 +94,7 @@ int signalType(System system, const std::string &code) {
       {"1C", 0}, {"2W", 1}, {"2L", 2}, {"5Q", 3}};
   static const std::pair<const char *, int> kGlonass[] = {{"1C", 0}, {"2C", 1}};
   static const std::pair<const char *, int> kGalileo[] = {
-      {"1C", 0}, {"5Q", 1}, {"7Q", 2}};
+      {"1C", 0}, {"5Q", 1}, {"7Q", 2}, {"8Q", 3}, {"6C", 4}};
   static const std::pair<const char *, int> kBeiDou[] = {
       {"2I", 0}, {"5P", 1}, {"7I", 2}, {"6I", 3},
       {"1P", 4}, {"7P", 5}, {"8P", 6}};
@@ -110,7 +110,7 @@ int signalType(System system, const std::string &code) {
   case System::GLO:
     return search(kGlonass, 2);
   case System::GAL:
-    return search(kGalileo, 3);
+    return search(kGalileo, 5);
   case System::BDS:
     return search(kBeiDou, 7);
   default:

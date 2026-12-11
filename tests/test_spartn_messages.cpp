@@ -111,6 +111,24 @@ TEST_CASE("BeiDou and the long bias masks", "[spartn]") {
   CHECK(d.satellites[0].code[0].type == 1);
 }
 
+TEST_CASE("Galileo E5 and E6 biases use the types 3 and 4", "[spartn]") {
+  Ocb m;
+  m.system = System::GAL;
+  OcbSatellite s = satellite(7, 0, 0);
+  s.phase = {{0, true, 7, 0.1}, {3, true, 7, 0.3}, {4, true, 7, -0.4}};
+  s.code = {{3, 0.6}, {4, -0.8}};
+  m.satellites = {s};
+  Ocb d = spartn_test::decodeOcb(System::GAL, encode(m));
+  REQUIRE(d.satellites.size() == 1);
+  REQUIRE(d.satellites[0].phase.size() == 3);
+  CHECK(d.satellites[0].phase[2].type == 4);
+  CHECK(d.satellites[0].phase[2].value == Approx(-0.4).margin(0.00101));
+  REQUIRE(d.satellites[0].code.size() == 2);
+  CHECK(d.satellites[0].code[1].type == 4);
+  CHECK(d.satellites[0].code[1].value == Approx(-0.8).margin(0.0101));
+  CHECK(signalTypes(System::GAL) == 5);
+}
+
 TEST_CASE("a satellite not to be used carries nothing else", "[spartn]") {
   Ocb m;
   m.satellites = {satellite(1, 1, 1), satellite(2, 1, 1)};
