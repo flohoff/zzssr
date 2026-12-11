@@ -385,3 +385,33 @@ TEST_CASE("frames are described for the debug log", "[spartn]") {
   lines = describe(bytes);
   CHECK(has(lines.back(), "not a frame"));
 }
+
+TEST_CASE("biases follow the order of the mask", "[spartn]") {
+  Ocb m;
+  m.system = System::BDS;
+  OcbSatellite s = satellite(20, 0, 0);
+  // SSRZ lists B1I, B3I, B2b, B1C, B2a: the SPARTN types are 0, 3, 2, 4, 1
+  s.phase = {{0, true, 7, 0.1},
+             {3, true, 6, 0.2},
+             {2, true, 5, 0.3},
+             {4, true, 4, 0.4},
+             {1, true, 3, 0.5}};
+  s.code = {{0, 0.1}, {3, 0.2}, {2, 0.3}};
+  m.satellites = {s};
+  Ocb d = spartn_test::decodeOcb(System::BDS, encode(m));
+  REQUIRE(d.satellites.size() == 1);
+  REQUIRE(d.satellites[0].phase.size() == 5);
+  for (int i = 0; i < 5; ++i) {
+    CHECK(d.satellites[0].phase[i].type == i);
+    CHECK(d.satellites[0].phase[i].value == Approx(0.1 * (i == 0   ? 1
+                                                          : i == 1 ? 5
+                                                          : i == 2 ? 3
+                                                          : i == 3 ? 2
+                                                                   : 4))
+                                                .margin(0.00101));
+  }
+  REQUIRE(d.satellites[0].code.size() == 3);
+  CHECK(d.satellites[0].code[1].type == 2);
+  CHECK(d.satellites[0].code[1].value == Approx(0.3).margin(0.0101));
+  CHECK(d.satellites[0].code[2].type == 3);
+}

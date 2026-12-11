@@ -156,14 +156,24 @@ std::vector<uint8_t> encode(const Ocb &m) {
       w.put(s.ure, 3);
     }
     if (s.bias) {
-      putBiasMask(w, l, s.phase);
-      for (const PhaseBias &b : s.phase) {
+      // the values follow the mask, so they go in the order of the types
+      auto phase = s.phase;
+      std::sort(phase.begin(), phase.end(),
+                [](const PhaseBias &a, const PhaseBias &b) {
+                  return a.type < b.type;
+                });
+      auto code = s.code;
+      std::sort(
+          code.begin(), code.end(),
+          [](const CodeBias &a, const CodeBias &b) { return a.type < b.type; });
+      putBiasMask(w, l, phase);
+      for (const PhaseBias &b : phase) {
         w.flag(b.fixed);
         w.put(b.continuity, 3);
         kCorrection.put(w, b.value);
       }
-      putBiasMask(w, l, s.code);
-      for (const CodeBias &b : s.code)
+      putBiasMask(w, l, code);
+      for (const CodeBias &b : code)
         kCodeBias.put(w, b.value);
     }
   }
