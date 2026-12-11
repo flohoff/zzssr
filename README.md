@@ -48,14 +48,15 @@ Release, built and uploaded by [tag2upload](https://gl.zz.de/zz/tag2upload):
 
     build/zzssr ... --rate 10 --gnss gps,glonass,galileo,beidou
 
-- Detected on connect: Unicore (UM980 family), Quectel LC29H, u-blox
-  (identification only).
+- Detected on connect: Unicore (UM980 family), Quectel LC29H, u-blox.
 - `--rate`: GGA per second (1, 2, 5, 10, 20).
 - `--gnss`: systems to track; the others are disabled.
   Corrections are sent only for these, even if the receiver refuses them.
 - Without these options settings are left alone.
 - Sent again after a reconnect or 3 s of silence.
 - Unicore: never saved in the receiver.
+- u-blox (protocol 27+, e.g. ZED-X20P): RAM layer only, never saved.
+  `--gnss` and `--rate` via UBX-CFG-VALSET; SBAS is left alone.
 
 Quectel LC29H (BA, CA, DA, EA):
 

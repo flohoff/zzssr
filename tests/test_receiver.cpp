@@ -226,6 +226,82 @@ TEST_CASE("a u-blox receiver is identified", "[receiver]") {
 
 namespace {
 
+/// A ZED-X20P that has answered the poll.
+void ublox(Device &d, double &now) {
+  d.setup.restart(now);
+  for (int i = 0; i < Setup::kAttempts; ++i)
+    d.setup.poll(now += 1);
+  d.says(ubx(0x0A, 0x04,
+             pad("EXT HPG 2.12", 30) + pad("000B0000", 10) +
+                 pad("FWVER=HPG 2.12", 30) + pad("PROTVER=50.12", 30) +
+                 pad("MOD=ZED-X20P", 30)),
+         now);
+}
+
+} // namespace
+
+TEST_CASE("u-blox settings are one volatile VALSET", "[receiver]") {
+  // version 0, RAM layer; GPS, GLO, GAL, BDS, QZSS on/off; 100 ms
+  std::string payload("\0\1\0\0", 4);
+  const std::pair<uint32_t, int> systems[] = {{0x1031001f, 1},
+                                              {0x10310025, 0},
+                                              {0x10310021, 1},
+                                              {0x10310022, 1},
+                                              {0x10310024, 0}};
+  for (auto [key, on] : systems) {
+    for (int i = 0; i < 4; ++i)
+      payload += static_cast<char>(key >> 8 * i);
+    payload += static_cast<char>(on);
+  }
+  payload += std::string("\x01\x00\x21\x30\x64\x00", 6);
+  CHECK(Setup::ubloxValset(full()) == ubx(0x06, 0x8A, payload));
+  ReceiverSettings rate;
+  rate.positionRate = 1;
+  CHECK(Setup::ubloxValset(rate) ==
+        ubx(0x06, 0x8A,
+            std::string("\0\1\0\0", 4) +
+                std::string("\x01\x00\x21\x30\xE8\x03", 6)));
+}
+
+TEST_CASE("a u-blox receiver is configured", "[receiver]") {
+  Device d(full());
+  double now = 0;
+  ublox(d, now);
+  CHECK(d.setup.info().model == "ZED-X20P");
+  CHECK(d.state() == State::Configuring);
+  CHECK(d.sent.back() == Setup::ubloxValset(full()));
+  // acknowledgement of something else, damaged, then the right one
+  d.says(ubx(0x05, 0x01, std::string("\x06\x8B", 2)), now);
+  std::string damaged = ubx(0x05, 0x01, std::string("\x06\x8A", 2));
+  damaged.back() ^= 1;
+  d.says(damaged, now);
+  CHECK(d.state() == State::Configuring);
+  d.says(ubx(0x05, 0x01, std::string("\x06\x8A", 2)), now);
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().failedCommands == 0);
+  CHECK(d.log.has("configured"));
+}
+
+TEST_CASE("a refused or unanswered u-blox setting", "[receiver]") {
+  Device d(full());
+  double now = 0;
+  ublox(d, now);
+  d.says(ubx(0x05, 0x00, std::string("\x06\x8A", 2)), now);
+  CHECK(d.state() == State::Ready);
+  CHECK(d.setup.info().failedCommands == 1);
+  CHECK(d.log.has("rejected: UBX-CFG-VALSET"));
+  Device e(full());
+  now = 0;
+  ublox(e, now);
+  size_t before = e.sent.size();
+  for (int i = 0; i < Setup::kAttempts; ++i)
+    e.setup.poll(now += Setup::kTimeout);
+  CHECK(e.sent.size() == before + Setup::kAttempts - 1);
+  CHECK(e.state() == State::Retrying);
+}
+
+namespace {
+
 std::string nmea(const std::string &body) {
   return Setup::sentence(body) + "\r\n";
 }

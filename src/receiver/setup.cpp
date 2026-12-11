@@ -65,6 +65,32 @@ std::string padded(const std::vector<uint8_t> &data, size_t from, size_t size) {
       s += static_cast<char>(data[i]);
   return s;
 }
+/// A UBX frame: B5 62 class id length(2) payload checksum(2).
+std::string ubxFrame(uint8_t cls, uint8_t id, const std::string &payload) {
+  std::string f{'\xB5',
+                '\x62',
+                static_cast<char>(cls),
+                static_cast<char>(id),
+                static_cast<char>(payload.size()),
+                static_cast<char>(payload.size() >> 8)};
+  f += payload;
+  uint8_t a = 0, b = 0;
+  for (size_t i = 2; i < f.size(); ++i) {
+    a += static_cast<uint8_t>(f[i]);
+    b += a;
+  }
+  f += static_cast<char>(a);
+  f += static_cast<char>(b);
+  return f;
+}
+
+/// Append a configuration item: key and value, little endian.
+void item(std::string &payload, uint32_t key, uint32_t value, int bytes) {
+  for (int i = 0; i < 4; ++i)
+    payload += static_cast<char>(key >> 8 * i);
+  for (int i = 0; i < bytes; ++i)
+    payload += static_cast<char>(value >> 8 * i);
+}
 } // namespace
 
 std::string Setup::sentence(const std::string &body) {
@@ -105,6 +131,23 @@ Setup::unicoreCommands(const zzssr::ReceiverSettings &s) {
   return commands;
 }
 
+std::string Setup::ubloxValset(const zzssr::ReceiverSettings &s) {
+  // CFG-SIGNAL-<system>_ENA (1 byte), CFG-RATE-MEAS in ms (2 bytes)
+  const std::pair<uint32_t, bool> systems[] = {{0x1031001f, s.systems.gps},
+                                               {0x10310025, s.systems.glonass},
+                                               {0x10310021, s.systems.galileo},
+                                               {0x10310022, s.systems.beidou},
+                                               {0x10310024, s.systems.qzss}};
+  // version 0, layer RAM, two reserved bytes
+  std::string payload("\0\1\0\0", 4);
+  if (s.selectSystems)
+    for (auto [key, enabled] : systems)
+      item(payload, key, enabled, 1);
+  if (s.positionRate > 0)
+    item(payload, 0x30210001, 1000 / s.positionRate, 2);
+  return ubxFrame(0x06, 0x8A, payload);
+}
+
 Setup::Setup(const zzssr::ReceiverSettings &settings, zzssr::Logger &logger,
              Output output)
     : settings_(settings), logger_(logger), output_(std::move(output)) {
@@ -141,6 +184,7 @@ void Setup::detect(double now) {
   commands_.clear();
   line_.clear();
   frame_.clear();
+  protocol_ = 0;
   probe_ = Probe::Unicore;
   attempts_ = 0;
   probe(now);
@@ -167,7 +211,10 @@ void Setup::command(double now) {
   ++attempts_;
   deadline_ = now + kTimeout;
   note(Severity::Debug, "send: " + commands_.front());
-  if (dialect_ == Dialect::Quectel) {
+  if (dialect_ == Dialect::Ublox) {
+    std::string frame = ubloxValset(settings_);
+    output_(reinterpret_cast<const uint8_t *>(frame.data()), frame.size());
+  } else if (dialect_ == Dialect::Quectel) {
     if (commands_.front() == "PAIR003")
       engineOff_ = true;
     send(sentence(commands_.front()));
@@ -240,6 +287,13 @@ void Setup::identified(const std::string &vendor, const std::string &model,
     command(now);
     return;
   }
+  if (wanted && vendor == "u-blox" && protocol_ >= 27) {
+    dialect_ = Dialect::Ublox;
+    commands_.push_back("UBX-CFG-VALSET");
+    info_.setup = ReceiverInfo::Setup::Configuring;
+    command(now);
+    return;
+  }
   info_.setup = ReceiverInfo::Setup::Ready;
   if (wanted)
     note(Severity::Warning,
@@ -274,7 +328,8 @@ void Setup::line(const std::string &text, double now) {
     std::vector<std::string> f = sentenceFields(text);
     if (!f.empty())
       quectelReply(f, now);
-  } else if (info_.setup == ReceiverInfo::Setup::Configuring) {
+  } else if (info_.setup == ReceiverInfo::Setup::Configuring &&
+             dialect_ == Dialect::Unicore) {
     // $command,<as sent>,response: OK*xx   or   response: PARSING FAILED ...
     std::string head = "$command," + commands_.front() + ",response: ";
     if (text.rfind(head, 0) != 0)
@@ -440,11 +495,28 @@ void Setup::ubx(double now) {
     a += frame_[i];
     b += a;
   }
-  bool version = frame_[2] == 0x0A && frame_[3] == 0x04 &&
-                 a == frame_[6 + length] && b == frame_[7 + length];
+  bool valid = a == frame_[6 + length] && b == frame_[7 + length];
+  uint8_t cls = frame_[2], id = frame_[3];
   std::vector<uint8_t> payload(frame_.begin() + 6, frame_.begin() + 6 + length);
   frame_.clear();
-  if (!version || length < 40 ||
+  if (!valid)
+    return;
+  // UBX-ACK-ACK (1) or -NAK (0) of UBX-CFG-VALSET (06 8A)
+  if (cls == 0x05 && (id == 0 || id == 1) && length == 2 &&
+      payload[0] == 0x06 && payload[1] == 0x8A) {
+    if (info_.setup != ReceiverInfo::Setup::Configuring ||
+        dialect_ != Dialect::Ublox)
+      return;
+    if (id == 1) {
+      note(Severity::Info, "set: " + commands_.front());
+    } else {
+      ++info_.failedCommands;
+      note(Severity::Warning, "rejected: " + commands_.front());
+    }
+    next(now);
+    return;
+  }
+  if (cls != 0x0A || id != 0x04 || length < 40 ||
       (info_.setup != ReceiverInfo::Setup::Detecting &&
        info_.setup != ReceiverInfo::Setup::Unknown))
     return;
@@ -457,6 +529,8 @@ void Setup::ubx(double now) {
       model = extension.substr(4);
     else if (extension.rfind("FWVER=", 0) == 0)
       software = extension.substr(6);
+    else if (extension.rfind("PROTVER=", 0) == 0)
+      protocol_ = std::atoi(extension.c_str() + 8);
   }
   identified("u-blox", model, software, now);
 }

@@ -16,7 +16,11 @@
 /// Identification: Unicore receivers (UM980 and relatives) answer the ASCII
 /// command VERSIONA, u-blox receivers the binary poll UBX-MON-VER, Quectel
 /// modules (LC29H series) the sentence PQTMVERNO. Settings are implemented for
-/// Unicore and for the Quectel LC29H(BA, CA, DA, EA).
+/// Unicore, for u-blox generation 9 and later (protocol 27+, e.g. ZED-X20P) and
+/// for the Quectel LC29H(BA, CA, DA, EA).
+///
+/// u-blox: one UBX-CFG-VALSET into the RAM layer, answered by UBX-ACK. Never
+/// saved.
 ///
 /// Unicore: volatile commands only, sent on every setup.
 ///
@@ -83,9 +87,12 @@ public:
   static std::vector<std::string>
   unicoreCommands(const zzssr::ReceiverSettings &settings);
 
+  /// The UBX-CFG-VALSET frame (RAM layer) that realises the settings.
+  static std::string ubloxValset(const zzssr::ReceiverSettings &settings);
+
 private:
   enum class Probe { Unicore, Ublox, Quectel };
-  enum class Dialect { Unicore, Quectel };
+  enum class Dialect { Unicore, Ublox, Quectel };
 
   void note(zzssr::Severity severity, const std::string &text);
   void send(const std::string &line);
@@ -126,6 +133,7 @@ private:
   std::set<std::string> refused_; ///< writes it refused; survives restart()
   std::string line_;              ///< text line being assembled
   std::vector<uint8_t> frame_;    ///< UBX frame being assembled
+  int protocol_ = 0;              ///< u-blox protocol version, 0 if unknown
 };
 
 } // namespace receiver
