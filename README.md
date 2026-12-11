@@ -91,7 +91,8 @@ Experimental, **does not work yet**. Off by default:
   UBX-INF messages on USB and logs every SPARTN frame sent and what the
   receiver makes of it: used or not, corrections applied per system, USB
   parse and skip counts, text messages, pseudorange residuals. Also the
-  ephemeris issue numbers sent. `--spartn-debug-raw` adds every frame as hex.
+  ephemeris issue numbers sent. `--spartn-debug-raw` adds every frame as hex;
+  `--spartn-dump FILE` writes the frames to a file.
 - Test options (see `--help`): `--spartn-offset`, `--spartn-continuity`,
   `--spartn-siou`, `--spartn-area`, `--spartn-aiou`, `--spartn-spacing`,
   `--spartn-nodes`, `--spartn-constant`, `--spartn-atmosphere-interval`,
@@ -106,40 +107,23 @@ Experimental, **does not work yet**. Off by default:
 - Without the option there is no library `spartn`, and `--spartn` stops with
   "this build has no SPARTN support".
 
-Status on a ZED-X20P (HPG 2.12): **orbit, clock and bias alone are applied**
-(`--spartn-no-atmosphere --gnss gps`: SPARTN is the source of 8 signals, code
-and carrier corrected, GGA quality 5). As soon as any area (GAD) or atmosphere
-(HPAC) message is sent, nothing is applied and the fix stays autonomous (GGA
-quality 1/2), although the receiver parses every message without errors and
-`UBX-RXM-COR` marks all of them used.
+Status on a ZED-X20P (HPG 2.12): **corrections are applied** (GGA quality 5,
+RTK float, SPARTN is the source of the GPS signals). The receiver ignores all
+corrections when the user range error (SF024) of the satellites is 0 ("unknown")
+and area or atmosphere messages are present; orbit, clock and bias alone work
+with 0. The default is 2 (0.02 m), as in real SSRZ-derived SPARTN data;
+1 to 3 work, 4 was unstable in one run. `--spartn-ure N` changes it.
 
-Tried, no change (all with GAD and/or HPAC present):
+Header values of that real data are available as options: `--spartn-solution`,
+`--spartn-processor`, `--spartn-siou`, `--spartn-ionosphere-quality`,
+`--spartn-troposphere-quality`. None of them was needed.
 
-- GPS only, Galileo only, all three systems.
-- Time tags in the satellite system time (BDS = GPS - 14 s; this one was
-  needed, otherwise GPS/GAL were marked not used), 32 and 16 bit tags, epoch
-  not later than the GGA, area and atmosphere stamped 5 s earlier.
-- IODE, IODnav and BDS IODC equal to the receiver's own broadcast numbers
-  (from `UBX-RXM-SFRBX`).
-- Zero corrections (values do not matter); biases in mask order.
-- Polynomial type 0 and 1, with and without grid; 5x5 at 0.2, 8x8 at 3.2,
-  2x2 at 1.0 degrees; troposphere only, ionosphere only, empty HPAC.
-- GAD only, HPAC only, GAD and HPAC every epoch.
-- SIOU 0 and 258, AIOU 0 and 1, area id 0 and 5, solution/processor id 1/0
-  and 6/12, EOS on the last or on every OCB message.
-- Continuity indicators credited as 320 s at start.
-- SBAS on and off, receiver hot start before sending.
-- Port settings: SPARTN input is on for USB (default); `CFG-SPARTN-USE_SOURCE`
-  is IP (default); the receiver prints no INF text about it.
+Tried before, no change (URE 0): other systems, time tags, ephemeris issue
+numbers, zero corrections, polynomial types and grid sizes, GAD or HPAC alone,
+empty HPAC, SIOU/AIOU/area/solution ids, continuity, SBAS, hot start, port
+settings. pyspartn 1.1.2 decodes every frame sent.
 
-Checked and fine: the rover is inside the area, signs and units of orbit,
-clock and biases follow the specification, no bytes are skipped on the USB
-port, the receiver implements SPARTN 2.0.2 (the version used here).
-UBX-MON-MSGP and UBX-RXM-SPARTN do not exist on this firmware.
-
-Not tried: satellite yaw, non-zero URE in OCB, GLONASS; comparison with an
-unencrypted real stream (none available), which would show whether the
-receiver accepts any GAD/HPAC pair.
+Not tried: satellite yaw, GLONASS.
 
 ## Specifications
 

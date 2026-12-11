@@ -61,6 +61,8 @@ struct Config {
   bool spartnDebug = false;
   /// Log every SPARTN frame sent as hex.
   bool spartnDebugRaw = false;
+  /// Write every SPARTN frame sent to this file, for other decoders.
+  std::string spartnDump;
   /// Epoch of the SPARTN corrections relative to the GGA that triggers them
   /// [s]. The receiver drops corrections stamped later than its own time, so
   /// this is not positive; the frames are sent `outputDelay` after the GGA.
@@ -74,6 +76,10 @@ struct Config {
   double spartnSpacing = 0.2;
   int spartnNodes = 5;         ///< grid points per side, 2..8
   bool spartnConstant = false; ///< atmosphere polynomials with a constant only
+  /// As the generator has them: user range error 0..7, ionosphere quality
+  /// 0..15, troposphere quality 0..7, solution id 0..127, processor id 0..15.
+  int spartnUre = 2, spartnIonoQuality = 5, spartnTropoQuality = 3;
+  int spartnSolution = 1, spartnProcessor = 0;
   /// Area and atmosphere are sent this often [s].
   double spartnAtmosphereInterval = 10;
   /// Area and atmosphere are stamped this long before the epoch [s].

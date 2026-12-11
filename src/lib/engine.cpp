@@ -16,6 +16,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <deque>
+#include <fstream>
 #include <set>
 #include <stdexcept>
 
@@ -83,6 +84,7 @@ struct Engine::Impl {
   bool spartnSent = false;                       ///< the receiver gets SPARTN
   std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
   double spartnOffset = 0, spartnContinuity = 0; ///< as configured
+  std::ofstream dump;                            ///< frames as sent
   bool rawDebug = false;                         ///< frames as hex
   double issueLogged = -1e9;                     ///< last issue number log
 
@@ -120,6 +122,11 @@ struct Engine::Impl {
         setup(config.receiver, log, output) {
     spartnOffset = config.spartnEpochOffset;
     rawDebug = config.spartnDebugRaw;
+    if (!config.spartnDump.empty()) {
+      dump.open(config.spartnDump, std::ios::binary | std::ios::trunc);
+      if (!dump)
+        throw std::runtime_error("cannot write " + config.spartnDump);
+    }
     if (config.spartnZero)
       note(Severity::Warning, "output",
            "SPARTN corrections are sent as zero (--spartn-zero)");
@@ -196,6 +203,11 @@ struct Engine::Impl {
       generator.aiou = config.spartnAiou;
       generator.spacing = config.spartnSpacing;
       generator.nodes = config.spartnNodes;
+      generator.ure = config.spartnUre;
+      generator.ionosphereQuality = config.spartnIonoQuality;
+      generator.troposphereQuality = config.spartnTropoQuality;
+      generator.solutionId = config.spartnSolution;
+      generator.processorId = config.spartnProcessor;
       generator.gradient = !config.spartnConstant;
       generator.zero = config.spartnZero;
       generator.atmosphereInterval = config.spartnAtmosphereInterval;
@@ -336,6 +348,11 @@ struct Engine::Impl {
                     spartnContinuity));
       }
       frames = spartn->epoch(*e, d.fix.position);
+      if (dump.is_open()) {
+        dump.write(reinterpret_cast<const char *>(frames.data()),
+                   static_cast<std::streamsize>(frames.size()));
+        dump.flush();
+      }
       if (rawDebug)
         for (const std::string &line : spartn::hexdump(frames))
           note(Severity::Info, "spartn", "raw " + line);

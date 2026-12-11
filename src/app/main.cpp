@@ -32,6 +32,7 @@ namespace {
   --spartn-debug       log what is sent and what the receiver makes of it
                        (enables UBX-RXM-COR and UBX-NAV-SIG on USB)
   --spartn-debug-raw   log every SPARTN frame sent as hex
+  --spartn-dump FILE   write the SPARTN frames sent to FILE
   --spartn-zero        send all orbit, clock and bias values as zero (test)
   --spartn-no-atmosphere
                        send orbit, clock and bias only (test)
@@ -54,6 +55,12 @@ namespace {
                        stamp area and atmosphere S seconds before the epoch [0]
   --spartn-nodes N     grid points per side of the area, 2..8 [5]
   --spartn-constant    atmosphere polynomials with a constant only (test)
+  --spartn-ure N       user range error of the satellites, 0..7 [2]
+  --spartn-ionosphere-quality N
+  --spartn-troposphere-quality N
+                       quality indicators of the atmosphere, 0..15 / 0..7 [5/3]
+  --spartn-solution N  solution id in the frame header, 0..127 [1]
+  --spartn-processor N processor id in the frame header, 0..15 [0]
   --spartn-spacing D   grid node spacing of the area, 0.1..3.2 degrees [0.2]
 )"
 #else
@@ -111,6 +118,7 @@ struct Options {
   bool spartn = false;
   bool spartnDebug = false;
   bool spartnDebugRaw = false;
+  std::string spartnDump;
   bool spartnZero = false, spartnNoAtmosphere = false;
   bool spartnNoIonosphere = false, spartnNoTroposphere = false;
   bool spartnGadOnly = false, spartnNoGad = false, spartnEmptyHpac = false;
@@ -119,6 +127,8 @@ struct Options {
   double spartnSpacing = 0.2;
   int spartnNodes = 5;
   bool spartnConstant = false;
+  int spartnUre = 2, spartnIonoQuality = 5, spartnTropoQuality = 3;
+  int spartnSolution = 1, spartnProcessor = 0;
   double spartnAtmosphereInterval = 10;
   double spartnAtmosphereLag = 0;
   zzssr::ReceiverSettings setup;
@@ -138,6 +148,15 @@ std::optional<double> number(const char *text) {
   return v;
 }
 
+/// Option codes of the long-only options, above the range of characters.
+enum LongOnly : int {
+  kUre = 1000,
+  kIonoQuality,
+  kTropoQuality,
+  kSolution,
+  kProcessor
+};
+
 std::optional<Options> parse(int argc, char **argv) {
   static const option names[] = {
       {"dab", required_argument, nullptr, 'd'},
@@ -150,6 +169,7 @@ std::optional<Options> parse(int argc, char **argv) {
       {"spartn", no_argument, nullptr, 'P'},
       {"spartn-debug", no_argument, nullptr, 'Q'},
       {"spartn-debug-raw", no_argument, nullptr, 'Y'},
+      {"spartn-dump", required_argument, nullptr, 'T'},
       {"spartn-zero", no_argument, nullptr, 'Z'},
       {"spartn-no-atmosphere", no_argument, nullptr, 'W'},
       {"spartn-gad-only", no_argument, nullptr, 'B'},
@@ -165,6 +185,11 @@ std::optional<Options> parse(int argc, char **argv) {
       {"spartn-spacing", required_argument, nullptr, 'M'},
       {"spartn-nodes", required_argument, nullptr, 'X'},
       {"spartn-constant", no_argument, nullptr, 'F'},
+      {"spartn-ure", required_argument, nullptr, kUre},
+      {"spartn-ionosphere-quality", required_argument, nullptr, kIonoQuality},
+      {"spartn-troposphere-quality", required_argument, nullptr, kTropoQuality},
+      {"spartn-solution", required_argument, nullptr, kSolution},
+      {"spartn-processor", required_argument, nullptr, kProcessor},
       {"spartn-atmosphere-interval", required_argument, nullptr, 'U'},
       {"spartn-atmosphere-lag", required_argument, nullptr, 'V'},
       {"antex", required_argument, nullptr, 'a'},
@@ -223,6 +248,9 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'Q':
       o.spartnDebug = true;
       break;
+    case 'T':
+      o.spartnDump = optarg;
+      break;
     case 'Y':
       o.spartnDebugRaw = true;
       break;
@@ -257,6 +285,37 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'K':
       o.spartnContinuity = *v;
       break;
+    case kUre:
+    case kIonoQuality:
+    case kTropoQuality:
+    case kSolution:
+    case kProcessor: {
+      static const struct {
+        int option;
+        double highest;
+      } kLimits[] = {{kUre, 7},
+                     {kIonoQuality, 15},
+                     {kTropoQuality, 7},
+                     {kSolution, 127},
+                     {kProcessor, 15}};
+      auto value = number(optarg);
+      for (const auto &l : kLimits)
+        if (l.option == c && (!value || *value < 0 || *value > l.highest ||
+                              *value != std::floor(*value)))
+          return std::nullopt;
+      int n = static_cast<int>(*value);
+      if (c == kUre)
+        o.spartnUre = n;
+      else if (c == kIonoQuality)
+        o.spartnIonoQuality = n;
+      else if (c == kTropoQuality)
+        o.spartnTropoQuality = n;
+      else if (c == kSolution)
+        o.spartnSolution = n;
+      else
+        o.spartnProcessor = n;
+      break;
+    }
     case 'X': {
       auto nodes = number(optarg);
       if (!nodes || *nodes < 2 || *nodes > 8 || *nodes != std::floor(*nodes))
@@ -374,6 +433,7 @@ int run(const Options &o, app::StreamLogger &log) {
   config.receiver.spartnDebug = o.spartnDebug;
   config.spartnDebug = o.spartnDebug;
   config.spartnDebugRaw = o.spartnDebugRaw;
+  config.spartnDump = o.spartnDump;
   config.spartnZero = o.spartnZero;
   config.spartnNoAtmosphere = o.spartnNoAtmosphere;
   config.spartnNoIonosphere = o.spartnNoIonosphere;
@@ -389,6 +449,11 @@ int run(const Options &o, app::StreamLogger &log) {
   config.spartnSpacing = o.spartnSpacing;
   config.spartnNodes = o.spartnNodes;
   config.spartnConstant = o.spartnConstant;
+  config.spartnUre = o.spartnUre;
+  config.spartnIonoQuality = o.spartnIonoQuality;
+  config.spartnTropoQuality = o.spartnTropoQuality;
+  config.spartnSolution = o.spartnSolution;
+  config.spartnProcessor = o.spartnProcessor;
   config.spartnAtmosphereInterval = o.spartnAtmosphereInterval;
   config.spartnAtmosphereLag = o.spartnAtmosphereLag;
   config.spartn = o.spartn;

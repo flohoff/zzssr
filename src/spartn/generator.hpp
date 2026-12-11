@@ -60,7 +60,7 @@ struct GeneratorOptions {
   /// Expected accuracy as the format codes it (0 = unknown).
   int ionosphereQuality = 5;  ///< 5: 0.28 TECU
   int troposphereQuality = 3; ///< 3: 4 cm
-  int ure = 0;
+  int ure = 2; ///< 2: 0.02 m; 0 (unknown) makes the X20 drop the corrections
   /// Continuity credited to a satellite and its phase biases when it is first
   /// seen [s]. The service gives no history: what was continuous before the
   /// start is not known, but its biases are kept continuous unless a slip is
