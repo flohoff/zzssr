@@ -201,6 +201,23 @@ std::vector<ssrz::SatId> CorrectionStore::satellites() const {
   return all;
 }
 
+CorrectionStore::Usable
+CorrectionStore::usable(const ssrz::SatId &sat, const gnss::GpsTime &t,
+                        const gnss::LatLonHeight &at, double minAge,
+                        double maxAge) const {
+  const auto &lows = lowRates(sat);
+  for (auto it = lows.rbegin(); it != lows.rend(); ++it) {
+    if (t.since(it->time) < minAge)
+      continue;
+    if (t.since(it->time) > maxAge)
+      break;
+    const AtmosphereSet *a = atmosphere(it->time);
+    if (a && complete(*a, sat, at))
+      return {&*it, a};
+  }
+  return {};
+}
+
 const LowRateEntry *CorrectionStore::lowRate(const ssrz::SatId &sat,
                                              const gnss::GpsTime &t,
                                              double maxAge) const {

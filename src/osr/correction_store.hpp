@@ -112,6 +112,18 @@ public:
   bool complete(const AtmosphereSet &set, const ssrz::SatId &sat,
                 const gnss::LatLonHeight &at) const;
 
+  /// The corrections to use for a satellite at time t: the newest low rate set
+  /// of which every part has arrived, within the age limits [s]. Mixing an
+  /// interval that is still being received with older atmosphere would make
+  /// jumps.
+  struct Usable {
+    const LowRateEntry *low = nullptr;
+    const AtmosphereSet *atmosphere = nullptr;
+  };
+  Usable usable(const ssrz::SatId &sat, const gnss::GpsTime &t,
+                const gnss::LatLonHeight &at, double minAge,
+                double maxAge) const;
+
   /// All satellites that have low rate corrections.
   std::vector<ssrz::SatId> satellites() const;
 

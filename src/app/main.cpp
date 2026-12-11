@@ -25,6 +25,15 @@
 
 namespace {
 
+#ifdef ZZSSR_WITH_SPARTN
+#define SPARTN_USAGE                                                           \
+  R"(  --spartn             SPARTN instead of RTCM for receivers that take it
+                       (u-blox ZED-X20P); the others still get RTCM
+)"
+#else
+#define SPARTN_USAGE ""
+#endif
+
 const char *const kUsage =
     R"(usage: zzssr --antex FILE [options]
   --dab PATH           unix socket wradio connects to [/sapos/dab]
@@ -37,7 +46,7 @@ const char *const kUsage =
   --serve [HOST:]PORT  pass the receiver's data on to TCP clients; HOST
                        defaults to 127.0.0.1, 0.0.0.0 allows all
   --no-setup           neither identify nor configure the receiver
-  --antex FILE         satellite antennas (igs20.atx)
+)" SPARTN_USAGE R"(  --antex FILE         satellite antennas (igs20.atx)
   --datum FILE         datum definitions [)" ZZSSR_DATUM_FILE R"(]
   --ssr-datum NAME     frame of the corrections [ITRF20]
   --ref-datum NAME     frame of the positions [ETRF_R2025]
@@ -73,6 +82,7 @@ struct Options {
   std::string dab = "/sapos/dab", receiver = "/dev/ttyUSB0";
   int baud = 115200;
   bool send = true;
+  bool spartn = false;
   zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
@@ -98,6 +108,7 @@ std::optional<Options> parse(int argc, char **argv) {
                                  {"rate", required_argument, nullptr, 'H'},
                                  {"gnss", required_argument, nullptr, 'g'},
                                  {"no-setup", no_argument, nullptr, 'N'},
+                                 {"spartn", no_argument, nullptr, 'P'},
                                  {"antex", required_argument, nullptr, 'a'},
                                  {"datum", required_argument, nullptr, 'D'},
                                  {"ssr-datum", required_argument, nullptr, 'S'},
@@ -147,6 +158,9 @@ std::optional<Options> parse(int argc, char **argv) {
     }
     case 'N':
       o.setup.enabled = false;
+      break;
+    case 'P':
+      o.spartn = true;
       break;
     case 'a':
       o.antex = optarg;
@@ -213,6 +227,7 @@ int run(const Options &o, app::StreamLogger &log) {
   config.elevationMask = o.elevation * 3.14159265358979323846 / 180;
 
   config.receiver = o.setup;
+  config.spartn = o.spartn;
   if (!o.send)
     config.receiver.enabled = false;
 

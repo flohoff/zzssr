@@ -1,0 +1,250 @@
+/// SSRZ to SPARTN: the generator, from a decoded stream to frames.
+
+#include "convert/converter.hpp"
+#include "spartn/frame.hpp"
+#include "spartn/generator.hpp"
+#include "spartn_decode.hpp"
+#include "ssrz/signals.hpp"
+#include "support_eph.hpp"
+
+using namespace testing;
+using Catch::Approx;
+using gnss::radians;
+
+namespace {
+
+/// One GPS satellite straight above (0 N, 0 E) with the corrections of a
+/// service, all zero except a global ionosphere of 10 TECU.
+struct Scene {
+  convert::DatumTransform identity;
+  convert::ConverterOptions options;
+  convert::Converter converter;
+  Kepler k;
+  io::GgaFix fix;
+
+  static convert::ConverterOptions stationHere() {
+    convert::ConverterOptions o;
+    o.stationOffset = 0;
+    return o;
+  }
+
+  Scene() : converter(identity, stationHere()) {
+    k.omega0 = std::remainder(kEarthRate * 7200 / M_PI, 2.0);
+    converter.input(rtcm1019(k));
+    converter.input(zm011({{{ssrz::GPS, {5}}}}, {{{ssrz::GPS, {5}}}}));
+    converter.input(zm012(0, {lowRateMeta({}), vtecMeta()}));
+    BitWriter tag = message(9);
+    tag.pc(6, 2, 1).u(2447, 12).u(7190, 20);
+    converter.input(tag.bytes());
+    BitWriter low = message(2);
+    low.u(0, 2).flag(false).u(0, 10).flag(true).flags({1});
+    low.u(k.iod, 8).block({0}).block({0}).block({0}).block({0});
+    low.block({0, 0});
+    for (int i = 0; i < 3; ++i)
+      low.flag(true).u(0, 16).pc(0, 1);
+    converter.input(low.bytes());
+    BitWriter vtec = message(6);
+    vtec.u(0, 10).flag(true).pc(0, 3, 1).rice(100000, 10, true);
+    converter.input(vtec.bytes());
+    fix.quality = 4;
+    fix.position = {0, 0, 0};
+    fix.timeOfDay = 7200 - 18 + 1;
+  }
+};
+
+/// All frames of a byte string.
+std::vector<spartn::Frame> frames(const std::vector<uint8_t> &bytes) {
+  std::vector<spartn::Frame> all;
+  size_t at = 0;
+  while (at < bytes.size()) {
+    spartn::Frame f;
+    size_t n = spartn::decodeFrame(bytes.data() + at, bytes.size() - at, f);
+    REQUIRE(n > 0);
+    all.push_back(f);
+    at += n;
+  }
+  return all;
+}
+
+} // namespace
+
+TEST_CASE("an epoch becomes area, atmosphere and OCB messages",
+          "[spartn][generator]") {
+  Scene s;
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  REQUIRE(epoch->observations.size() == 1);
+
+  spartn::GeneratorOptions grid;
+  grid.grid = true;
+  grid.gradient = false;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(),
+                      grid);
+  std::vector<uint8_t> bytes = g.epoch(*epoch, s.fix.position);
+  std::vector<spartn::Frame> all = frames(bytes);
+  REQUIRE(all.size() == 3);
+  CHECK(g.stats().satellites[0] == 1);
+  CHECK(g.stats().atmosphere);
+  CHECK(g.stats().bytes == bytes.size());
+
+  // every frame is stamped with the epoch time
+  for (const spartn::Frame &f : all)
+    CHECK(spartn::kTimeTagOrigin + f.timeTag == epoch->time.sec);
+
+  // the area is centred on the rover and has the options' size
+  REQUIRE(all[0].type == spartn::kAreaDefinition);
+  spartn::Gad gad = spartn_test::decodeGad(all[0].payload);
+  REQUIRE(gad.areas.size() == 1);
+  const spartn::Area &area = gad.areas[0];
+  CHECK(area.latitudeCount == 5);
+  CHECK(area.longitudeCount == 5);
+  CHECK(area.latitude == Approx(0.4).margin(0.051));
+  CHECK(area.longitude == Approx(-0.4).margin(0.051));
+  CHECK(area.latitudeSpacing == Approx(0.2));
+
+  // atmosphere: the satellite is overhead everywhere in the area
+  REQUIRE(all[1].type == spartn::kAtmosphere);
+  CHECK(all[1].subtype == static_cast<int>(spartn::System::GPS));
+  spartn::Hpac hpac =
+      spartn_test::decodeHpac(spartn::System::GPS, all[1].payload);
+  REQUIRE(hpac.areas.size() == 1);
+  CHECK(hpac.aiou == gad.aiou);
+  const spartn::HpacArea &atmosphere = hpac.areas[0];
+  CHECK(atmosphere.id == area.id);
+  CHECK(atmosphere.nodes == 25);
+  REQUIRE(atmosphere.ionosphere);
+  REQUIRE(atmosphere.ionosphere->size() == 1);
+  const spartn::IonosphereSatellite &iono = (*atmosphere.ionosphere)[0];
+  CHECK(iono.id == 5);
+  CHECK(iono.constant == Approx(10).margin(0.1));
+  REQUIRE(iono.residual.size() == 25);
+  for (double r : iono.residual)
+    CHECK(std::fabs(r) < 0.1);
+  REQUIRE(atmosphere.troposphere);
+  CHECK(atmosphere.troposphere->averageHydrostatic == Approx(2.3).margin(0.1));
+  // the model's wet delay, no corrections
+  CHECK(atmosphere.troposphere->constant > 0.0);
+  CHECK(atmosphere.troposphere->constant < 0.5);
+  REQUIRE(atmosphere.troposphere->residual.size() == 25);
+
+  // orbit, clock, bias
+  REQUIRE(all[2].type == spartn::kOrbitClockBias);
+  spartn::Ocb ocb = spartn_test::decodeOcb(spartn::System::GPS, all[2].payload);
+  CHECK(ocb.endOfSet);
+  REQUIRE(ocb.satellites.size() == 1);
+  const spartn::OcbSatellite &sat = ocb.satellites[0];
+  CHECK(sat.id == 5);
+  CHECK(sat.iode == (s.k.iod & 0xFF));
+  CHECK(sat.radial == Approx(0).margin(0.002));
+  CHECK(sat.clockCorrection == Approx(0).margin(0.002));
+  // the three signals of the service: L1 C/A, L2 and L5 are all known to
+  // SPARTN
+  CHECK(sat.phase.size() == 3);
+  CHECK(sat.code.size() == 3);
+  CHECK(sat.phase.at(0).type == 0);
+}
+
+TEST_CASE("the default atmosphere is a plane without a grid",
+          "[spartn][generator]") {
+  Scene s;
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  std::vector<spartn::Frame> all = frames(g.epoch(*epoch, s.fix.position));
+  REQUIRE(all.size() == 3);
+  spartn::Hpac hpac =
+      spartn_test::decodeHpac(spartn::System::GPS, all[1].payload);
+  REQUIRE(hpac.areas.size() == 1);
+  CHECK(hpac.areas[0].nodes == 0);
+  REQUIRE(hpac.areas[0].ionosphere);
+  const spartn::IonosphereSatellite &iono = (*hpac.areas[0].ionosphere)[0];
+  CHECK(iono.gradient);
+  CHECK(iono.constant == Approx(10).margin(0.1));
+  CHECK(iono.gradientLat == Approx(0).margin(0.05));
+  CHECK(iono.gradientLon == Approx(0).margin(0.05));
+  CHECK(iono.residual.empty());
+  REQUIRE(hpac.areas[0].troposphere);
+  CHECK(hpac.areas[0].troposphere->gradient);
+  CHECK(hpac.areas[0].troposphere->residual.empty());
+}
+
+TEST_CASE("the atmosphere is sent now and then, OCB every epoch",
+          "[spartn][generator]") {
+  Scene s;
+  spartn::GeneratorOptions o;
+  o.atmosphereInterval = 10;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(), o);
+  auto first = s.converter.rover(s.fix);
+  REQUIRE(first);
+  CHECK(frames(g.epoch(*first, s.fix.position)).size() == 3);
+  for (int i = 1; i < 12; ++i) {
+    s.fix.timeOfDay += 1;
+    auto epoch = s.converter.rover(s.fix);
+    REQUIRE(epoch);
+    auto f = frames(g.epoch(*epoch, s.fix.position));
+    if (i == 10) {
+      REQUIRE(f.size() == 3);
+      CHECK(f[0].type == spartn::kAreaDefinition);
+    } else {
+      REQUIRE(f.size() == 1);
+      CHECK(f[0].type == spartn::kOrbitClockBias);
+    }
+  }
+}
+
+TEST_CASE("the area stays while the rover is inside, then moves",
+          "[spartn][generator]") {
+  Scene s;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  g.epoch(*epoch, s.fix.position);
+  REQUIRE(g.area());
+  spartn::Area before = *g.area();
+
+  // a little away: same area
+  s.fix.timeOfDay += 1;
+  s.fix.position.lat = radians(0.1);
+  epoch = s.converter.rover(s.fix);
+  g.epoch(*epoch, s.fix.position);
+  CHECK(g.area()->latitude == before.latitude);
+
+  // beyond the safe margin but too soon for a new area
+  s.fix.timeOfDay += 1;
+  s.fix.position.lat = radians(0.3);
+  epoch = s.converter.rover(s.fix);
+  g.epoch(*epoch, s.fix.position);
+  CHECK(g.area()->latitude == before.latitude);
+
+  // a new area once the change is allowed again
+  s.fix.timeOfDay += 40;
+  epoch = s.converter.rover(s.fix);
+  g.epoch(*epoch, s.fix.position);
+  CHECK(g.area()->latitude == Approx(before.latitude + 0.3).margin(0.06));
+  s.fix.timeOfDay += 1;
+  epoch = s.converter.rover(s.fix);
+  auto f = frames(g.epoch(*epoch, s.fix.position));
+  REQUIRE(f.size() == 1); // OCB only, the atmosphere is not due yet
+}
+
+TEST_CASE("nothing is sent without satellites", "[spartn][generator]") {
+  Scene s;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  convert::Epoch empty;
+  empty.time = gnss::GpsTime::fromWeekTow(2447, 7200);
+  CHECK(g.epoch(empty, s.fix.position).empty());
+  CHECK_FALSE(g.area());
+}
+
+TEST_CASE("only GPS, Galileo and BeiDou are sent", "[spartn][generator]") {
+  Scene s;
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  // pretend the epoch holds GLONASS and QZSS satellites too
+  convert::SatelliteObservation glonass{}, qzss{};
+  glonass.sat = {ssrz::GLO, 3};
+  qzss.sat = {ssrz::QZS, 1};
+  epoch->observations = {glonass, qzss};
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  CHECK(g.epoch(*epoch, s.fix.position).empty());
+}

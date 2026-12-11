@@ -54,6 +54,8 @@ if(SANITIZE)
 endif()
 target_link_libraries(rtklib PUBLIC m)
 
+option(ZZSSR_SPARTN "SSRZ to SPARTN conversion for u-blox receivers" OFF)
+
 # Ephemerides and satellite corrections
 add_library(
   osr
@@ -83,10 +85,21 @@ add_library(
   src/rtcm/encoder.cpp)
 target_link_libraries(convert PUBLIC osr PRIVATE rtklib)
 
+if(ZZSSR_SPARTN)
+  # SPARTN output for receivers that take it (u-blox ZED-X20P)
+  add_library(spartn src/spartn/crc.cpp src/spartn/frame.cpp
+              src/spartn/generator.cpp src/spartn/messages.cpp)
+  target_link_libraries(spartn PUBLIC convert osr)
+endif()
+
 # The library for applications: no files, sockets, threads or clocks.
 add_library(zzssr src/lib/engine.cpp src/receiver/setup.cpp)
 target_link_libraries(zzssr PRIVATE convert rtklib)
 target_include_directories(zzssr PUBLIC src)
+if(ZZSSR_SPARTN)
+  target_link_libraries(zzssr PRIVATE spartn)
+  target_compile_definitions(zzssr PUBLIC ZZSSR_WITH_SPARTN)
+endif()
 
 # The Linux program around it.
 # (the target needs a name of its own: "zzssr" is the library)
@@ -134,6 +147,12 @@ if(Catch2_FOUND)
     tests/test_robustness.cpp
     tests/test_satellite.cpp
     tests/test_site.cpp)
+  if(ZZSSR_SPARTN)
+    target_sources(unit_tests PRIVATE tests/test_spartn_frame.cpp
+                                   tests/test_spartn_messages.cpp
+                                   tests/test_spartn_generator.cpp)
+    target_link_libraries(unit_tests spartn)
+  endif()
   target_link_libraries(unit_tests zzssr convert rtklib
                                    Catch2::Catch2WithMain)
   include(Catch)

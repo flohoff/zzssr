@@ -5,6 +5,10 @@
 #include "ssrz/frame.hpp"
 #include "ssrz/signals.hpp"
 
+#ifdef ZZSSR_WITH_SPARTN
+#include "spartn/generator.hpp"
+#endif
+
 #include <array>
 #include <cmath>
 #include <cstdarg>
@@ -71,6 +75,10 @@ struct Engine::Impl {
   double outputDelay;
   std::unique_ptr<osr::SatelliteAntennas> antennas;
   std::unique_ptr<convert::Converter> converter;
+#ifdef ZZSSR_WITH_SPARTN
+  std::unique_ptr<spartn::Generator> spartn;
+#endif
+  bool spartnSent = false; ///< the receiver gets SPARTN
 
   ssrz::FrameParser frames;
   io::LineSplitter lines;
@@ -141,6 +149,14 @@ struct Engine::Impl {
            "decimetres");
     }
     converter = std::make_unique<convert::Converter>(datum, options);
+#ifdef ZZSSR_WITH_SPARTN
+    if (config.spartn)
+      spartn = std::make_unique<spartn::Generator>(converter->corrections(),
+                                                   converter->ephemerides());
+#else
+    if (config.spartn)
+      throw std::runtime_error("this build has no SPARTN support");
+#endif
   }
 
   void note(Severity severity, const char *source, const std::string &text) {
@@ -242,10 +258,26 @@ struct Engine::Impl {
     // a station description without observations is of no use
     if (e->observations.empty())
       return;
-    output(e->rtcm.data(), e->rtcm.size());
+    const std::vector<uint8_t> *bytes = &e->rtcm;
+#ifdef ZZSSR_WITH_SPARTN
+    std::vector<uint8_t> frames;
+    if (spartn && acceptsSpartn(setup.info())) {
+      if (!spartnSent) {
+        spartnSent = true;
+        note(Severity::Info, "output",
+             "sending SPARTN to the " + setup.info().model + " receiver");
+      }
+      frames = spartn->epoch(*e, d.fix.position);
+      // satellites the receiver cannot use are not worth an RTCM fallback
+      if (frames.empty())
+        return;
+      bytes = &frames;
+    }
+#endif
+    output(bytes->data(), bytes->size());
     outputSeen = now;
     ++sent.epochs;
-    sent.bytes += e->rtcm.size();
+    sent.bytes += bytes->size();
     sent.week = e->time.week();
     sent.timeOfWeek = e->time.tow();
     sent.satellites = static_cast<int>(e->observations.size());
@@ -257,7 +289,7 @@ struct Engine::Impl {
                 "%zu bytes",
                 sent.timeOfWeek, sentPerSystem[ssrz::GPS],
                 sentPerSystem[ssrz::GLO], sentPerSystem[ssrz::GAL],
-                sentPerSystem[ssrz::BDS], e->rtcm.size()));
+                sentPerSystem[ssrz::BDS], bytes->size()));
   }
 
   // --- state ----------------------------------------------------------------

@@ -77,6 +77,48 @@ Connection:
 
 The receiver must already send GGA, or `--rate` must be given.
 
+## SPARTN
+
+Experimental, **does not work yet**. Off by default:
+
+    cmake -DZZSSR_SPARTN=ON ..
+    build/zzssr ... --spartn
+
+- SPARTN instead of RTCM for the u-blox ZED-X20P; other receivers still get
+  RTCM. Needs receiver identification (not with `--no-setup` or `--no-send`).
+- GPS, Galileo, BeiDou; unencrypted. GLONASS and QZSS are not sent.
+- Orbit, clock, bias every epoch; area and atmosphere every 10 s.
+- Atmosphere: plane per area (polynomial type 1), 5x5 nodes of 0.2 degrees
+  around the rover. Residual grid is an option (`GeneratorOptions::grid`).
+- Without the option there is no library `spartn`, and `--spartn` stops with
+  "this build has no SPARTN support".
+
+Status on a ZED-X20P (HPG 2.12): the receiver parses every message without
+errors and `UBX-RXM-COR` marks all of them used, but `UBX-NAV-SIG` never shows
+SPARTN as correction source and the fix stays autonomous (GGA quality 1/2).
+
+Tried, no change:
+
+- All of GPS, Galileo, BeiDou; Galileo alone.
+- Time tags in the satellite system time (BDS = GPS - 14 s; this one was
+  needed, otherwise GPS/GAL were marked not used), 32 and 16 bit tags.
+- IODE equal to the receiver's own broadcast IODE (checked from `UBX-RXM-SFRBX`).
+- Polynomial type 0 with grid, type 1 without grid (like the PointPerfect
+  service), area of 5x5 at 0.2 degrees and 8x8 at 3.2 degrees.
+- Solution/processor id 1/0 and 6/12; EOS on the last or on every OCB message.
+- SBAS on and off, receiver hot start before sending.
+
+Not tried: satellite yaw, non-zero URE in OCB; SPARTN 2.0.3 changes;
+comparison with an unencrypted real stream.
+
+## Specifications
+
+- SPARTN Interface Control Document v2.0.2 (2022-02-21): <https://www.spartnformat.org>
+- u-blox ZED-X20P Integration Manual, UBXDOC-963802114-12901: <https://www.u-blox.com>
+- u-blox 20 HPG 2.00 Interface Description, UBXDOC-304424225-19888: <https://www.u-blox.com>
+- SSRZ specification v1.1.3 (2025-04-15): no public link known; service description:
+  <https://gepos.sapos.de/wp-content/uploads/2025/02/202502_Produktinformation_PPP_RTK_v1_3.pdf>
+
 ## TCP server
 
     build/zzssr ... --serve 0.0.0.0:2000

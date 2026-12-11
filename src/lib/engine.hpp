@@ -51,6 +51,11 @@ struct Config {
   double outputDelay = 0.8;
   /// Satellites below this elevation are left out [rad].
   double elevationMask = 0.05;
+  /// Send SPARTN instead of RTCM to receivers that understand it (see
+  /// acceptsSpartn()); all others get RTCM. Without receiver identification
+  /// (receiver.enabled off) RTCM is sent. Needs a build with SPARTN support;
+  /// the engine throws otherwise.
+  bool spartn = false;
   /// Identification and configuration of the receiver.
   ReceiverSettings receiver;
 };

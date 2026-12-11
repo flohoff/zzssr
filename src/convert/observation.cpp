@@ -18,23 +18,10 @@ std::optional<SatelliteObservation>
 ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
                               const gnss::Vec3 &station,
                               const gnss::Vec3 &geometry, BuildStats &stats) {
-  // The newest corrections of which every part has arrived. Mixing an interval
-  // that is still being received with older atmosphere would make jumps.
-  const auto &lows = corrections_.lowRates(sat);
-  const osr::LowRateEntry *low = nullptr;
-  const osr::AtmosphereSet *set = nullptr;
-  for (auto it = lows.rbegin(); it != lows.rend(); ++it) {
-    if (t.since(it->time) < options_.minAge)
-      continue;
-    if (t.since(it->time) > options_.maxAge)
-      break;
-    const osr::AtmosphereSet *a = corrections_.atmosphere(it->time);
-    if (a && corrections_.complete(*a, sat, gnss::toGeodetic(station))) {
-      low = &*it;
-      set = a;
-      break;
-    }
-  }
+  osr::CorrectionStore::Usable use = corrections_.usable(
+      sat, t, gnss::toGeodetic(station), options_.minAge, options_.maxAge);
+  const osr::LowRateEntry *low = use.low;
+  const osr::AtmosphereSet *set = use.atmosphere;
   if (!low) {
     ++stats.noCorrections;
     return std::nullopt;

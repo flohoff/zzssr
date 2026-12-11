@@ -44,6 +44,13 @@ struct ReceiverInfo {
   int failedCommands = 0;              ///< settings the receiver did not accept
 };
 
+/// Whether the receiver takes SPARTN corrections as the library writes them:
+/// unencrypted OCB, HPAC and area messages for GPS, Galileo and BeiDou. True
+/// for the u-blox ZED-X20P.
+inline bool acceptsSpartn(const ReceiverInfo &info) {
+  return info.vendor == "u-blox" && info.model.rfind("ZED-X20", 0) == 0;
+}
+
 inline const char *name(ReceiverInfo::Setup s) {
   switch (s) {
   case ReceiverInfo::Setup::Idle:
