@@ -29,6 +29,8 @@ namespace {
 #define SPARTN_USAGE                                                           \
   R"(  --spartn             SPARTN instead of RTCM for receivers that take it
                        (u-blox ZED-X20P); the others still get RTCM
+  --spartn-debug       log what is sent and what the receiver makes of it
+                       (enables UBX-RXM-COR and UBX-NAV-SIG on USB)
 )"
 #else
 #define SPARTN_USAGE ""
@@ -83,6 +85,7 @@ struct Options {
   int baud = 115200;
   bool send = true;
   bool spartn = false;
+  bool spartnDebug = false;
   zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
@@ -109,6 +112,7 @@ std::optional<Options> parse(int argc, char **argv) {
                                  {"gnss", required_argument, nullptr, 'g'},
                                  {"no-setup", no_argument, nullptr, 'N'},
                                  {"spartn", no_argument, nullptr, 'P'},
+                                 {"spartn-debug", no_argument, nullptr, 'Q'},
                                  {"antex", required_argument, nullptr, 'a'},
                                  {"datum", required_argument, nullptr, 'D'},
                                  {"ssr-datum", required_argument, nullptr, 'S'},
@@ -161,6 +165,9 @@ std::optional<Options> parse(int argc, char **argv) {
       break;
     case 'P':
       o.spartn = true;
+      break;
+    case 'Q':
+      o.spartnDebug = true;
       break;
     case 'a':
       o.antex = optarg;
@@ -227,6 +234,9 @@ int run(const Options &o, app::StreamLogger &log) {
   config.elevationMask = o.elevation * 3.14159265358979323846 / 180;
 
   config.receiver = o.setup;
+  config.receiver.spartnReset = o.spartn;
+  config.receiver.spartnDebug = o.spartnDebug;
+  config.spartnDebug = o.spartnDebug;
   config.spartn = o.spartn;
   if (!o.send)
     config.receiver.enabled = false;

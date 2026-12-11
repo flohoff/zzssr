@@ -87,13 +87,15 @@ target_link_libraries(convert PUBLIC osr PRIVATE rtklib)
 
 if(ZZSSR_SPARTN)
   # SPARTN output for receivers that take it (u-blox ZED-X20P)
-  add_library(spartn src/spartn/crc.cpp src/spartn/frame.cpp
-              src/spartn/generator.cpp src/spartn/messages.cpp)
+  add_library(spartn src/spartn/crc.cpp src/spartn/debug.cpp
+              src/spartn/frame.cpp src/spartn/generator.cpp
+              src/spartn/messages.cpp)
   target_link_libraries(spartn PUBLIC convert osr)
 endif()
 
 # The library for applications: no files, sockets, threads or clocks.
-add_library(zzssr src/lib/engine.cpp src/receiver/setup.cpp)
+add_library(zzssr src/lib/engine.cpp src/receiver/setup.cpp
+            src/receiver/ubx_monitor.cpp)
 target_link_libraries(zzssr PRIVATE convert rtklib)
 target_include_directories(zzssr PUBLIC src)
 if(ZZSSR_SPARTN)

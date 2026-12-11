@@ -131,6 +131,26 @@ Setup::unicoreCommands(const zzssr::ReceiverSettings &s) {
   return commands;
 }
 
+/// CFG-MSGOUT-UBX_RXM_COR_USB and CFG-MSGOUT-UBX_NAV_SIG_USB.
+enum UbxOutputKey : uint32_t {
+  kRxmCorUsb = 0x209106b9,
+  kNavSigUsb = 0x20910348
+};
+
+/// UBX-CFG-RST: which battery backed data is cleared, and how to reset.
+enum UbxReset : uint16_t { kHotStart = 0x0000 };
+enum UbxResetMode : uint8_t { kControlledSoftware = 0x01 };
+
+std::string Setup::ubloxReset() {
+  // navBbrMask (2 bytes), resetMode, reserved
+  std::string payload;
+  payload += static_cast<char>(kHotStart & 0xFF);
+  payload += static_cast<char>(kHotStart >> 8);
+  payload += static_cast<char>(kControlledSoftware);
+  payload += '\0';
+  return ubxFrame(0x06, 0x04, payload);
+}
+
 std::string Setup::ubloxValset(const zzssr::ReceiverSettings &s) {
   // CFG-SIGNAL-<system>_ENA (1 byte), CFG-RATE-MEAS in ms (2 bytes)
   const std::pair<uint32_t, bool> systems[] = {{0x1031001f, s.systems.gps},
@@ -147,6 +167,10 @@ std::string Setup::ubloxValset(const zzssr::ReceiverSettings &s) {
     item(payload, 0x30210001, 1000 / s.positionRate, 2);
   // CFG-NMEA-HIGHPREC: 7 instead of 5 decimals of minutes
   item(payload, 0x10930006, 1, 1);
+  if (s.spartnDebug) {
+    item(payload, kRxmCorUsb, 1, 1);
+    item(payload, kNavSigUsb, 1, 1);
+  }
   return ubxFrame(0x06, 0x8A, payload);
 }
 
@@ -225,6 +249,19 @@ void Setup::command(double now) {
   }
 }
 
+void Setup::resetUblox(double now) {
+  reset_ = true;
+  note(Severity::Info, "resetting the receiver before it is used for SPARTN");
+  std::string frame = ubloxReset();
+  output_(reinterpret_cast<const uint8_t *>(frame.data()), frame.size());
+  // it forgets its configuration and needs a moment: identify it again
+  commands_.clear();
+  info_.setup = ReceiverInfo::Setup::Detecting;
+  probe_ = Probe::Ublox;
+  attempts_ = 0;
+  deadline_ = now + kResetPause;
+}
+
 void Setup::later(ReceiverInfo::Setup state, const std::string &why,
                   double now) {
   double pause =
@@ -290,6 +327,10 @@ void Setup::identified(const std::string &vendor, const std::string &model,
     return;
   }
   if (vendor == "u-blox" && protocol_ >= 27) {
+    if (settings_.spartnReset && !reset_ && acceptsSpartn(info_)) {
+      resetUblox(now);
+      return;
+    }
     dialect_ = Dialect::Ublox;
     commands_.push_back("UBX-CFG-VALSET");
     info_.setup = ReceiverInfo::Setup::Configuring;

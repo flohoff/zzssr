@@ -5,7 +5,9 @@
 #include "ssrz/frame.hpp"
 #include "ssrz/signals.hpp"
 
+#include "receiver/ubx_monitor.hpp"
 #ifdef ZZSSR_WITH_SPARTN
+#include "spartn/debug.hpp"
 #include "spartn/generator.hpp"
 #endif
 
@@ -78,7 +80,8 @@ struct Engine::Impl {
 #ifdef ZZSSR_WITH_SPARTN
   std::unique_ptr<spartn::Generator> spartn;
 #endif
-  bool spartnSent = false; ///< the receiver gets SPARTN
+  bool spartnSent = false;                       ///< the receiver gets SPARTN
+  std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
 
   ssrz::FrameParser frames;
   io::LineSplitter lines;
@@ -148,6 +151,10 @@ struct Engine::Impl {
            "no satellite antenna patterns: carrier phases will be off by "
            "decimetres");
     }
+    if (config.spartnDebug && !config.spartn)
+      throw std::runtime_error("--spartn-debug needs --spartn");
+    if (config.spartnDebug)
+      monitor = std::make_unique<receiver::UbxMonitor>();
     converter = std::make_unique<convert::Converter>(datum, options);
 #ifdef ZZSSR_WITH_SPARTN
     if (config.spartn)
@@ -261,6 +268,15 @@ struct Engine::Impl {
     const std::vector<uint8_t> *bytes = &e->rtcm;
 #ifdef ZZSSR_WITH_SPARTN
     std::vector<uint8_t> frames;
+    if (spartn) {
+      // RTCM must not reach a receiver that turns out to take SPARTN: wait
+      // until it is known what it is
+      using State = ReceiverInfo::Setup;
+      State state = setup.info().setup;
+      if (state == State::Detecting || state == State::Configuring ||
+          state == State::Retrying)
+        return;
+    }
     if (spartn && acceptsSpartn(setup.info())) {
       if (!spartnSent) {
         spartnSent = true;
@@ -268,6 +284,9 @@ struct Engine::Impl {
              "sending SPARTN to the " + setup.info().model + " receiver");
       }
       frames = spartn->epoch(*e, d.fix.position);
+      if (monitor)
+        for (const std::string &line : spartn::describe(frames))
+          note(Severity::Info, "spartn", "sent " + line);
       // satellites the receiver cannot use are not worth an RTCM fallback
       if (frames.empty())
         return;
@@ -452,6 +471,9 @@ void Engine::receiverInput(const uint8_t *data, size_t size, double now) {
     if (auto fix = io::parseGga(line))
       impl_->gga(*fix, now);
   impl_->setup.input(data, size, now);
+  if (impl_->monitor)
+    for (const std::string &line : impl_->monitor->input(data, size, now))
+      impl_->note(Severity::Info, "spartn", line);
 }
 
 void Engine::poll(double now) {

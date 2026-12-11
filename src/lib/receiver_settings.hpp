@@ -27,6 +27,13 @@ struct ReceiverSettings {
   /// all systems are sent. The output is limited even if `enabled` is off.
   bool selectSystems = false;
   GnssSelection systems;
+  /// Reset a receiver that takes SPARTN once before it is configured, as the
+  /// manufacturer advises when the correction format changes (see
+  /// acceptsSpartn()). Needs `enabled`.
+  bool spartnReset = false;
+  /// Make a u-blox receiver output UBX-RXM-COR and UBX-NAV-SIG on USB, which
+  /// tell what it does with the corrections (see UbxMonitor).
+  bool spartnDebug = false;
 };
 
 /// The receiver as far as it has been identified.

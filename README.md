@@ -87,6 +87,11 @@ Experimental, **does not work yet**. Off by default:
 - SPARTN instead of RTCM for the u-blox ZED-X20P; other receivers still get
   RTCM. Needs receiver identification (not with `--no-setup` or `--no-send`).
 - GPS, Galileo, BeiDou; unencrypted. GLONASS and QZSS are not sent.
+- `--spartn-debug` enables UBX-RXM-COR and UBX-NAV-SIG on USB and logs every
+  SPARTN frame sent (type, time tag, solution/processor id) and what the
+  receiver makes of it (used or not, corrections applied per system).
+- The receiver is reset once per run (UBX-CFG-RST, hot start) before it is
+  configured; no RTCM is sent to it while it is being identified.
 - Orbit, clock, bias every epoch; area and atmosphere every 10 s.
 - Atmosphere: plane per area (polynomial type 1), 5x5 nodes of 0.2 degrees
   around the rover. Residual grid is an option (`GeneratorOptions::grid`).

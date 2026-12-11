@@ -1,5 +1,6 @@
 /// SPARTN message encoding.
 
+#include "spartn/debug.hpp"
 #include "spartn/frame.hpp"
 #include "spartn/messages.hpp"
 #include "spartn_decode.hpp"
@@ -347,4 +348,40 @@ TEST_CASE("the troposphere constant is offset by 0.252 m", "[spartn]") {
   r.u(19 + 19 + 3 + 3 + 8);
   CHECK(r.u(1) == 0); // small: 0 .. 0.504 m
   CHECK(r.u(7) == 3); // 0.012 / 0.004
+}
+
+TEST_CASE("frames are described for the debug log", "[spartn]") {
+  Ocb ocb;
+  ocb.system = System::GAL;
+  ocb.endOfSet = true;
+  ocb.siou = 7;
+  gnss::GpsTime t = gnss::GpsTime::fromWeekTow(2448, 490235);
+  std::vector<uint8_t> bytes =
+      encodeFrame(kOrbitClockBias, 2, t, 6, 12, encode(ocb));
+  Gad gad;
+  gad.aiou = 3;
+  gad.areas.resize(1);
+  std::vector<uint8_t> second =
+      encodeFrame(kAreaDefinition, 0, t, 6, 12, encode(gad), 2, false);
+  bytes.insert(bytes.end(), second.begin(), second.end());
+
+  std::vector<std::string> lines = describe(bytes);
+  REQUIRE(lines.size() == 2);
+  auto has = [](const std::string &line, const char *text) {
+    return line.find(text) != std::string::npos;
+  };
+  CHECK(has(lines[0], "0-2 OCB Galileo"));
+  CHECK(has(lines[0], "SIOU 7"));
+  CHECK(has(lines[0], "end of set 1"));
+  CHECK(has(lines[0], "time tag type 1 (32 bit)"));
+  CHECK(has(lines[0], "week 2448 second 490235"));
+  CHECK(has(lines[0], "solution 6, processor 12"));
+  CHECK(has(lines[0], "CRC-24"));
+  CHECK(has(lines[1], "2-0 GAD"));
+  CHECK(has(lines[1], "AIOU 3"));
+  CHECK(has(lines[1], "time tag type 0 (16 bit)"));
+  // damage is reported, not skipped
+  bytes[bytes.size() / 2] ^= 0x10;
+  lines = describe(bytes);
+  CHECK(has(lines.back(), "not a frame"));
 }

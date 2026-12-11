@@ -56,6 +56,9 @@ struct Config {
   /// (receiver.enabled off) RTCM is sent. Needs a build with SPARTN support;
   /// the engine throws otherwise.
   bool spartn = false;
+  /// Log what is sent to the receiver and what it makes of it. Needs `spartn`;
+  /// the setup also enables the receiver's status messages.
+  bool spartnDebug = false;
   /// Identification and configuration of the receiver.
   ReceiverSettings receiver;
 };

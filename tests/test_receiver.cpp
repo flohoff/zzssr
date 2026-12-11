@@ -3,6 +3,7 @@
 #include "app/console.hpp"
 #include "lib/engine.hpp"
 #include "receiver/setup.hpp"
+#include "receiver/ubx_monitor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -620,4 +621,161 @@ TEST_CASE("system lists", "[receiver][app]") {
   CHECK(app::parseSystems("glonass,qzss")->glonass);
   for (const char *bad : {"", "gps,", "gps,mars", "GPS"})
     CHECK_FALSE(app::parseSystems(bad));
+}
+
+TEST_CASE("a SPARTN receiver is reset once before it is configured",
+          "[receiver]") {
+  ReceiverSettings s;
+  s.spartnReset = true;
+  Device d(s);
+  double now = 0;
+  ublox(d, now);
+  // the reset, nothing configured yet, and the receiver is not known to be
+  // ready
+  CHECK(d.sent.back() == Setup::ubloxReset());
+  CHECK(d.setup.info().setup == ReceiverInfo::Setup::Detecting);
+  CHECK(d.log.has("resetting the receiver"));
+  // it is asked again only after its pause
+  size_t sent = d.sent.size();
+  d.setup.poll(now + Setup::kResetPause - 1);
+  CHECK(d.sent.size() == sent);
+  d.setup.poll(now += Setup::kResetPause);
+  CHECK(d.sent.back().substr(0, 4) == std::string("\xB5\x62\x0A\x04", 4));
+  // back again: now it is configured, without a second reset
+  d.says(ubx(0x0A, 0x04,
+             pad("EXT HPG 2.12", 30) + pad("000B0000", 10) +
+                 pad("FWVER=HPG 2.12", 30) + pad("PROTVER=50.12", 30) +
+                 pad("MOD=ZED-X20P", 30)),
+         now);
+  CHECK(d.sent.back() == Setup::ubloxValset(s));
+  d.says(ubx(0x05, 0x01, std::string("\x06\x8A", 2)), now);
+  CHECK(d.state() == State::Ready);
+  // a reconnection does not reset it again
+  d.setup.restart(now);
+  d.says(ubx(0x0A, 0x04,
+             pad("EXT HPG 2.12", 30) + pad("000B0000", 10) +
+                 pad("FWVER=HPG 2.12", 30) + pad("PROTVER=50.12", 30) +
+                 pad("MOD=ZED-X20P", 30)),
+         now);
+  CHECK(d.sent.back() == Setup::ubloxValset(s));
+}
+
+TEST_CASE("the reset frame is a hot start", "[receiver]") {
+  CHECK(Setup::ubloxReset() == ubx(0x06, 0x04, std::string("\0\0\1\0", 4)));
+}
+
+TEST_CASE("other receivers are not reset", "[receiver]") {
+  ReceiverSettings s;
+  s.spartnReset = true;
+  Device d(s);
+  d.setup.restart(0);
+  d.says(kVersion, 0);
+  for (const auto &c : d.sent)
+    CHECK(c != Setup::ubloxReset());
+}
+
+namespace {
+
+/// UBX-RXM-COR: protocol, error status (1 = free), used (2 = used), message.
+std::string cor(unsigned protocol, unsigned error, unsigned used, int type,
+                int subtype) {
+  uint32_t status = protocol | error << 5 | used << 7;
+  std::string p(12, '\0');
+  for (int i = 0; i < 4; ++i)
+    p[4 + i] = static_cast<char>(status >> 8 * i);
+  p[8] = static_cast<char>(type & 0xFF);
+  p[9] = static_cast<char>(type >> 8);
+  p[10] = static_cast<char>(subtype & 0xFF);
+  p[11] = static_cast<char>(subtype >> 8);
+  return ubx(0x02, 0x34, p);
+}
+
+/// One UBX-NAV-SIG block: system, satellite, source and flags.
+std::string sig(int gnss, int source, unsigned flags) {
+  std::string b(16, '\0');
+  b[0] = static_cast<char>(gnss);
+  b[8] = static_cast<char>(source);
+  b[10] = static_cast<char>(flags & 0xFF);
+  b[11] = static_cast<char>(flags >> 8);
+  return b;
+}
+
+bool has(const std::vector<std::string> &lines, const std::string &text) {
+  for (const std::string &l : lines)
+    if (l.find(text) != std::string::npos)
+      return true;
+  return false;
+}
+
+} // namespace
+
+TEST_CASE("the receiver's view of the corrections is logged", "[receiver]") {
+  receiver::UbxMonitor m;
+  std::string frame = cor(2, 1, 2, 0, 0);
+  // half a frame says nothing yet
+  auto lines = m.input(reinterpret_cast<const uint8_t *>(frame.data()), 10, 0);
+  CHECK(lines.empty());
+  lines = m.input(reinterpret_cast<const uint8_t *>(frame.data()) + 10,
+                  frame.size() - 10, 0);
+  CHECK(has(lines, "SPARTN OCB GPS: error free, used"));
+  // the same status again is not worth a line
+  lines =
+      m.input(reinterpret_cast<const uint8_t *>(frame.data()), frame.size(), 1);
+  CHECK(lines.empty());
+  // a change is
+  std::string notUsed = cor(2, 1, 1, 0, 0);
+  lines = m.input(reinterpret_cast<const uint8_t *>(notUsed.data()),
+                  notUsed.size(), 2);
+  CHECK(has(lines, "NOT used, was error free, used"));
+  // other protocols and message kinds
+  std::string rtcm = cor(1, 1, 2, 1004, 0), gad = cor(2, 1, 2, 2, 0),
+              hpac = cor(2, 2, 1, 1, 2);
+  lines =
+      m.input(reinterpret_cast<const uint8_t *>(rtcm.data()), rtcm.size(), 3);
+  CHECK(has(lines, "RTCM3 message 1004-0"));
+  lines = m.input(reinterpret_cast<const uint8_t *>(gad.data()), gad.size(), 3);
+  CHECK(has(lines, "SPARTN GAD"));
+  lines =
+      m.input(reinterpret_cast<const uint8_t *>(hpac.data()), hpac.size(), 3);
+  CHECK(has(lines, "SPARTN HPAC Galileo: ERRONEOUS, NOT used"));
+}
+
+TEST_CASE("a summary of messages and signals follows now and then",
+          "[receiver]") {
+  receiver::UbxMonitor m;
+  std::string payload(8, '\0');
+  payload[5] = 3; // three signals
+  payload += sig(0, 1, 0x40) + sig(0, 0, 0) + sig(2, 7, 0xC0);
+  std::string navSig = ubx(0x01, 0x43, payload);
+  std::string used = cor(2, 1, 2, 0, 0), notUsed = cor(2, 1, 1, 0, 2);
+  std::string all = navSig + used + used + notUsed;
+  m.input(reinterpret_cast<const uint8_t *>(all.data()), all.size(), 0);
+  auto lines = m.input(nullptr, 0, receiver::UbxMonitor::kInterval);
+  REQUIRE(lines.size() == 2);
+  CHECK(lines[0].find("SPARTN OCB GPS: 2 used") != std::string::npos);
+  CHECK(lines[0].find("SPARTN OCB Galileo: 0 used, 1 NOT used") !=
+        std::string::npos);
+  CHECK(lines[1].find("GPS 2 signals (none 1, SBAS 1; code corrected 1, "
+                      "carrier corrected 0)") != std::string::npos);
+  CHECK(lines[1].find("Galileo 1 signals (SPARTN 1; code corrected 1, "
+                      "carrier corrected 1)") != std::string::npos);
+  // nothing in between, and silence is reported as such
+  CHECK(m.input(nullptr, 0, receiver::UbxMonitor::kInterval + 1).empty());
+  lines = m.input(nullptr, 0, 2 * receiver::UbxMonitor::kInterval);
+  CHECK(has(lines, "no correction messages"));
+}
+
+TEST_CASE("the debug settings enable the receiver's status messages",
+          "[receiver]") {
+  ReceiverSettings plain, debug;
+  debug.spartnDebug = true;
+  std::string withDebug = Setup::ubloxValset(debug);
+  CHECK(withDebug.size() > Setup::ubloxValset(plain).size());
+  // keys 0x209106b9 and 0x20910348, little endian, each with the value 1
+  CHECK(withDebug.find(std::string("\xB9\x06\x91\x20\x01", 5)) !=
+        std::string::npos);
+  CHECK(withDebug.find(std::string("\x48\x03\x91\x20\x01", 5)) !=
+        std::string::npos);
+  CHECK(Setup::ubloxValset(plain).find(std::string("\xB9\x06\x91\x20", 4)) ==
+        std::string::npos);
 }

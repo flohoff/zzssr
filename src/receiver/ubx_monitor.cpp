@@ -1,0 +1,313 @@
+#include "receiver/ubx_monitor.hpp"
+
+#include <cstdarg>
+#include <cstdio>
+
+namespace receiver {
+
+namespace {
+
+enum : uint8_t { kSync1 = 0xB5, kSync2 = 0x62 };
+enum : size_t { kHeader = 6, kChecksum = 2, kMaxPayload = 4096 };
+
+/// Message classes and ids.
+enum : uint8_t {
+  kClassRxm = 0x02,
+  kIdCor = 0x34,
+  kClassNav = 0x01,
+  kIdSig = 0x43
+};
+
+/// UBX-RXM-COR payload: version, ebno, two reserved, statusInfo, msgType,
+/// msgSubType.
+enum CorLayout : size_t {
+  kCorStatus = 4,
+  kCorType = 8,
+  kCorSubtype = 10,
+  kCorLength = 12
+};
+
+/// statusInfo: protocol bits 4..0, error status bits 6..5, used bits 8..7.
+enum StatusBits : unsigned {
+  kProtocolShift = 0,
+  kProtocolMask = 0x1F,
+  kErrorShift = 5,
+  kUsedShift = 7,
+  kTwoBits = 3
+};
+enum Protocol : unsigned { kRtcm3 = 1, kSpartn = 2, kPmp = 29, kQzssL6 = 30 };
+enum ErrorStatus : unsigned {
+  kErrorUnknown = 0,
+  kErrorFree = 1,
+  kErroneous = 2
+};
+enum UsedStatus : unsigned { kUsedUnknown = 0, kNotUsed = 1, kUsed = 2 };
+
+/// UBX-NAV-SIG: iTOW, version, number of signals, two reserved, then blocks.
+enum SigLayout : size_t {
+  kSigCount = 5,
+  kSigFirst = 8,
+  kSigBlock = 16,
+  kSigGnss = 0,
+  kSigSource = 8,
+  kSigFlags = 10
+};
+/// sigFlags of a signal.
+enum SigFlags : unsigned { kPrCorrUsed = 1u << 6, kCrCorrUsed = 1u << 7 };
+/// Number of satellite systems and correction sources that are told apart.
+enum : size_t { kGnssIds = 8, kSources = 16 };
+
+uint16_t u16(const std::vector<uint8_t> &p, size_t at) {
+  return static_cast<uint16_t>(p[at] | p[at + 1] << 8);
+}
+
+uint32_t u32(const std::vector<uint8_t> &p, size_t at) {
+  return u16(p, at) | static_cast<uint32_t>(u16(p, at + 2)) << 16;
+}
+
+std::string format(const char *pattern, ...)
+    __attribute__((format(printf, 1, 2)));
+
+std::string format(const char *pattern, ...) {
+  char text[256];
+  va_list arguments;
+  va_start(arguments, pattern);
+  std::vsnprintf(text, sizeof text, pattern, arguments);
+  va_end(arguments);
+  return text;
+}
+
+const char *protocolName(unsigned protocol) {
+  switch (protocol) {
+  case kRtcm3:
+    return "RTCM3";
+  case kSpartn:
+    return "SPARTN";
+  case kPmp:
+    return "PMP";
+  case kQzssL6:
+    return "QZSS L6";
+  default:
+    return nullptr;
+  }
+}
+
+const char *gnssName(size_t id) {
+  static const char *const kNames[kGnssIds] = {
+      "GPS", "SBAS", "Galileo", "BeiDou", "IMES", "QZSS", "GLONASS", "NavIC"};
+  return id < kGnssIds ? kNames[id] : "?";
+}
+
+const char *sourceName(size_t source) {
+  switch (source) {
+  case 0:
+    return "none";
+  case 1:
+    return "SBAS";
+  case 2:
+    return "BeiDou";
+  case 3:
+    return "RTCM2";
+  case 4:
+    return "RTCM3 OSR";
+  case 5:
+    return "RTCM3 SSR";
+  case 6:
+    return "SLAS";
+  case 7:
+    return "SPARTN";
+  case 9:
+    return "CLAS";
+  case 10:
+    return "LPP OSR";
+  case 11:
+    return "LPP SSR";
+  case 12:
+    return "HAS";
+  default:
+    return "other";
+  }
+}
+
+} // namespace
+
+std::string UbxMonitor::spartnName(int type, int subtype) {
+  static const char *const kSystems[] = {"GPS", "GLONASS", "Galileo", "BeiDou",
+                                         "QZSS"};
+  std::string system =
+      subtype >= 0 && subtype < 5 ? kSystems[subtype] : "subtype ?";
+  switch (type) {
+  case 0:
+    return "OCB " + system;
+  case 1:
+    return "HPAC " + system;
+  case 2:
+    return "GAD";
+  default:
+    return format("type %d-%d", type, subtype);
+  }
+}
+
+void UbxMonitor::correction(const std::vector<uint8_t> &p,
+                            std::vector<std::string> &lines) {
+  if (p.size() < kCorLength)
+    return;
+  uint32_t status = u32(p, kCorStatus);
+  unsigned protocol = status >> kProtocolShift & kProtocolMask;
+  unsigned error = status >> kErrorShift & kTwoBits;
+  unsigned used = status >> kUsedShift & kTwoBits;
+  int type = u16(p, kCorType), subtype = u16(p, kCorSubtype);
+
+  std::string kind =
+      protocol == kSpartn ? "SPARTN " + spartnName(type, subtype)
+      : protocolName(protocol)
+          ? format("%s message %d-%d", protocolName(protocol), type, subtype)
+          : format("protocol %u message %d-%d", protocol, type, subtype);
+  Counts &c = counts_[kind];
+  if (error == kErroneous)
+    ++c.erroneous;
+  else if (used == kUsed)
+    ++c.used;
+  else if (used == kNotUsed)
+    ++c.notUsed;
+  else
+    ++c.unknown;
+
+  const char *errorText = error == kErrorFree   ? "error free"
+                          : error == kErroneous ? "ERRONEOUS"
+                                                : "error status unknown";
+  const char *usedText = used == kUsed      ? "used"
+                         : used == kNotUsed ? "NOT used"
+                                            : "use unknown";
+  std::string now = format("%s, %s", errorText, usedText);
+  auto [it, fresh] = last_.emplace(kind, now);
+  if (fresh || it->second != now) {
+    lines.push_back(format("receiver took %s: %s%s%s", kind.c_str(),
+                           now.c_str(), fresh ? "" : ", was ",
+                           fresh ? "" : it->second.c_str()));
+    it->second = now;
+  }
+}
+
+void UbxMonitor::signals(const std::vector<uint8_t> &p) {
+  if (p.size() < kSigFirst)
+    return;
+  size_t count = p[kSigCount];
+  struct Group {
+    int signals = 0, prCorr = 0, crCorr = 0;
+    int source[kSources] = {};
+  };
+  Group groups[kGnssIds];
+  for (size_t i = 0; i < count && kSigFirst + (i + 1) * kSigBlock <= p.size();
+       ++i) {
+    size_t at = kSigFirst + i * kSigBlock;
+    size_t gnss = p[at + kSigGnss], source = p[at + kSigSource];
+    unsigned flags = u16(p, at + kSigFlags);
+    if (gnss >= kGnssIds)
+      continue;
+    Group &g = groups[gnss];
+    ++g.signals;
+    if (source < kSources)
+      ++g.source[source];
+    g.prCorr += (flags & kPrCorrUsed) != 0;
+    g.crCorr += (flags & kCrCorrUsed) != 0;
+  }
+  signals_.clear();
+  for (size_t gnss = 0; gnss < kGnssIds; ++gnss) {
+    const Group &g = groups[gnss];
+    if (!g.signals)
+      continue;
+    signals_ += format("%s%s %d signals (", signals_.empty() ? "" : "; ",
+                       gnssName(gnss), g.signals);
+    bool first = true;
+    for (size_t s = 0; s < kSources; ++s)
+      if (g.source[s]) {
+        signals_ +=
+            format("%s%s %d", first ? "" : ", ", sourceName(s), g.source[s]);
+        first = false;
+      }
+    signals_ += format("; code corrected %d, carrier corrected %d)", g.prCorr,
+                       g.crCorr);
+  }
+}
+
+std::string UbxMonitor::summary() const {
+  std::string text;
+  for (const auto &[kind, c] : counts_) {
+    text +=
+        format("%s%s: %d used", text.empty() ? "" : "; ", kind.c_str(), c.used);
+    if (c.notUsed)
+      text += format(", %d NOT used", c.notUsed);
+    if (c.unknown)
+      text += format(", %d use unknown", c.unknown);
+    if (c.erroneous)
+      text += format(", %d ERRONEOUS", c.erroneous);
+  }
+  return text;
+}
+
+void UbxMonitor::frame(uint8_t cls, uint8_t id,
+                       const std::vector<uint8_t> &payload,
+                       std::vector<std::string> &lines) {
+  if (cls == kClassRxm && id == kIdCor)
+    correction(payload, lines);
+  else if (cls == kClassNav && id == kIdSig)
+    signals(payload);
+}
+
+std::vector<std::string> UbxMonitor::input(const uint8_t *data, size_t size,
+                                           double now) {
+  std::vector<std::string> lines;
+  buffer_.insert(buffer_.end(), data, data + size);
+  size_t at = 0;
+  while (buffer_.size() - at >= kHeader + kChecksum) {
+    if (buffer_[at] != kSync1 || buffer_[at + 1] != kSync2) {
+      ++at;
+      continue;
+    }
+    size_t length = buffer_[at + 4] | buffer_[at + 5] << 8;
+    if (length > kMaxPayload) {
+      ++at;
+      continue;
+    }
+    if (buffer_.size() - at < kHeader + length + kChecksum)
+      break;
+    uint8_t a = 0, b = 0;
+    for (size_t i = at + 2; i < at + kHeader + length; ++i) {
+      a += buffer_[i];
+      b += a;
+    }
+    if (a != buffer_[at + kHeader + length] ||
+        b != buffer_[at + kHeader + length + 1]) {
+      ++at;
+      continue;
+    }
+    std::vector<uint8_t> payload(buffer_.begin() + at + kHeader,
+                                 buffer_.begin() + at + kHeader + length);
+    frame(buffer_[at + 2], buffer_[at + 3], payload, lines);
+    at += kHeader + length + kChecksum;
+  }
+  buffer_.erase(buffer_.begin(), buffer_.begin() + at);
+  // text and other messages in between must not pile up
+  if (buffer_.size() > kHeader + kMaxPayload + kChecksum)
+    buffer_.clear();
+
+  if (summarised_ < 0)
+    summarised_ = now;
+  if (now - summarised_ >= kInterval) {
+    summarised_ = now;
+    if (!counts_.empty())
+      lines.push_back("receiver took in the last " + format("%.0f", kInterval) +
+                      " s: " + summary());
+    else
+      lines.push_back("receiver took no correction messages in the last " +
+                      format("%.0f", kInterval) + " s");
+    lines.push_back(
+        "receiver signals: " +
+        (signals_.empty() ? std::string("no UBX-NAV-SIG yet") : signals_));
+    counts_.clear();
+  }
+  return lines;
+}
+
+} // namespace receiver
