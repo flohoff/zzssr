@@ -1,3 +1,12 @@
+zz-ssr (3) trixie; urgency=medium
+
+  * Add measurements for ESP32-C5 and P4
+  * Add u-blox ZED-X20P receiver configuration
+  * Always enable high precision NMEA on u-blox receivers
+  * Add experimental SSRZ to SPARTN conversion (off by default)
+
+ -- Florian Lohoff <f@zz.de>  Fri, 11 Dec 2026 19:07:53 +0100
+
 zz-ssr (2) trixie; urgency=medium
 
   * Take the GPS week from the stream's time, not the system clock
