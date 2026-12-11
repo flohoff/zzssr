@@ -28,7 +28,7 @@ void checkReal(const std::vector<uint8_t> &f) {
   CHECK(spartn::crc4(head, 3) == (f[3] & 0x0F));
   // CRC-24 (type 2) over everything between the preamble and itself
   uint32_t sent = f[f.size() - 3] << 16 | f[f.size() - 2] << 8 | f.back();
-  CHECK(spartn::crc(2, f.data() + 1, f.size() - 4) == sent);
+  CHECK(spartn::crc(spartn::kCrc24, f.data() + 1, f.size() - 4) == sent);
 }
 
 } // namespace
@@ -40,9 +40,10 @@ TEST_CASE("checksums agree with frames of a real service", "[spartn]") {
 
 TEST_CASE("checksums of the standard check string", "[spartn]") {
   const uint8_t text[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-  CHECK(spartn::crc(0, text, 9) == 0xF4);       // CRC-8
-  CHECK(spartn::crc(1, text, 9) == 0x31C3);     // CRC-16/XMODEM
-  CHECK(spartn::crc(3, text, 9) == 0xFC891918); // CRC-32/MPEG-2, inverted
+  CHECK(spartn::crc(spartn::kCrc8, text, 9) == 0xF4);    // CRC-8
+  CHECK(spartn::crc(spartn::kCrc16, text, 9) == 0x31C3); // CRC-16/XMODEM
+  CHECK(spartn::crc(spartn::kCrc32, text, 9) ==
+        0xFC891918); // CRC-32/MPEG-2, inverted
 }
 
 TEST_CASE("bits are packed most significant first", "[spartn]") {

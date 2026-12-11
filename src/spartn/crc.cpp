@@ -4,6 +4,30 @@ namespace spartn {
 
 namespace {
 
+/// Register widths of the checks in bits.
+enum Width : unsigned {
+  kWidth4 = 4,
+  kWidth8 = 8,
+  kWidth16 = 16,
+  kWidth24 = 24,
+  kWidth32 = 32
+};
+
+/// Generator polynomials without their top bit.
+enum Polynomial : uint32_t {
+  kPolynomial4 = 0x09,
+  kPolynomial8 = 0x07,
+  kPolynomial16 = 0x1021,
+  kPolynomial24 = 0x864CFB,
+  kPolynomial32 = 0x04C11DB7
+};
+
+/// Start value and final exclusive-or of the register.
+enum Register : uint32_t { kZeros = 0, kOnes = 0xFFFFFFFF };
+
+/// The bits of a byte are numbered 0 to kLastBit.
+enum ByteBits : int { kBitsPerByte = 8, kLastBit = 7 };
+
 /// A CRC computed bit by bit, which is plenty fast for messages of a few
 /// hundred bytes once a second.
 ///
@@ -14,11 +38,11 @@ namespace {
 uint32_t checksum(unsigned width, uint32_t poly, uint32_t init, uint32_t final,
                   bool reflect, const uint8_t *data, size_t size) {
   const uint32_t top = 1u << (width - 1);
-  const uint32_t mask = width == 32 ? 0xFFFFFFFFu : (1u << width) - 1;
+  const uint32_t mask = width == kWidth32 ? kOnes : (1u << width) - 1;
   uint32_t crc = init;
   for (size_t i = 0; i < size; ++i) {
-    for (int b = 0; b < 8; ++b) {
-      unsigned in = reflect ? data[i] >> b & 1 : data[i] >> (7 - b) & 1;
+    for (int b = 0; b < kBitsPerByte; ++b) {
+      unsigned in = reflect ? data[i] >> b & 1 : data[i] >> (kLastBit - b) & 1;
       bool feedback = ((crc & top) != 0) != (in != 0);
       crc = crc << 1 & mask;
       if (feedback)
@@ -37,19 +61,20 @@ uint32_t checksum(unsigned width, uint32_t poly, uint32_t init, uint32_t final,
 } // namespace
 
 uint8_t crc4(const uint8_t *data, size_t size) {
-  return static_cast<uint8_t>(checksum(4, 0x09, 0, 0, true, data, size));
+  return static_cast<uint8_t>(
+      checksum(kWidth4, kPolynomial4, kZeros, kZeros, true, data, size));
 }
 
 uint32_t crc(int type, const uint8_t *data, size_t size) {
   switch (type) {
-  case 0:
-    return checksum(8, 0x07, 0, 0, false, data, size);
-  case 1:
-    return checksum(16, 0x1021, 0, 0, false, data, size);
-  case 2:
-    return checksum(24, 0x864CFB, 0, 0, false, data, size);
+  case kCrc8:
+    return checksum(kWidth8, kPolynomial8, kZeros, kZeros, false, data, size);
+  case kCrc16:
+    return checksum(kWidth16, kPolynomial16, kZeros, kZeros, false, data, size);
+  case kCrc24:
+    return checksum(kWidth24, kPolynomial24, kZeros, kZeros, false, data, size);
   default:
-    return checksum(32, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF, false, data, size);
+    return checksum(kWidth32, kPolynomial32, kOnes, kOnes, false, data, size);
   }
 }
 

@@ -12,6 +12,7 @@
 /// such frames only as well; it exists for tests and tools.
 
 #include "common/gps_time.hpp"
+#include "spartn/crc.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +25,7 @@ namespace spartn {
 constexpr int64_t kTimeTagOrigin = 946339200;
 
 /// The CRC type used for frames: 24 bits, as the commercial services send.
-constexpr int kDefaultCrc = 2;
+constexpr int kDefaultCrc = kCrc24;
 
 /// Message types of the format.
 enum Type { kOrbitClockBias = 0, kAtmosphere = 1, kAreaDefinition = 2 };
