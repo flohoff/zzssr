@@ -37,6 +37,8 @@ struct BuildStats {
   int noEphemeris = 0;   ///< no matching, healthy broadcast ephemeris
   int belowMask = 0;     ///< below the elevation mask
   int noAtmosphere = 0;  ///< not covered by the atmosphere corrections
+  /// The satellites left out and why, in words.
+  std::vector<std::pair<ssrz::SatId, std::string>> leftOut;
 };
 
 struct ObservationOptions {

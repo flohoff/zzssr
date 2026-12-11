@@ -24,6 +24,7 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
   const osr::AtmosphereSet *set = use.atmosphere;
   if (!low) {
     ++stats.noCorrections;
+    stats.leftOut.emplace_back(sat, "no usable corrections");
     return std::nullopt;
   }
 
@@ -31,16 +32,22 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
       ephemerides_.find(sat, low->data.iod, low->iodBits);
   if (!ephemeris || !ephemeris->healthy()) {
     ++stats.noEphemeris;
+    stats.leftOut.emplace_back(sat, ephemeris
+                                        ? "ephemeris unhealthy"
+                                        : "no ephemeris for issue " +
+                                              std::to_string(low->data.iod));
     return std::nullopt;
   }
   auto state = osr::satelliteState(*ephemeris, *low,
                                    corrections_.highRate(*low, t), t, geometry);
   if (!state) {
     ++stats.noEphemeris;
+    stats.leftOut.emplace_back(sat, "correction value flagged invalid");
     return std::nullopt;
   }
   if (state->elevation < options_.elevationMask) {
     ++stats.belowMask;
+    stats.leftOut.emplace_back(sat, "below the elevation mask");
     return std::nullopt;
   }
 
@@ -55,6 +62,10 @@ ObservationBuilder::satellite(const ssrz::SatId &sat, const gnss::GpsTime &t,
   if ((set->metadata.gridIono && !iono.gridded) ||
       (set->metadata.regIono && !iono.regional)) {
     ++stats.noAtmosphere;
+    stats.leftOut.emplace_back(sat,
+                               set->metadata.gridIono && !iono.gridded
+                                   ? "no value in the ionosphere grid"
+                                   : "no value in the regional ionosphere");
     return std::nullopt;
   }
 

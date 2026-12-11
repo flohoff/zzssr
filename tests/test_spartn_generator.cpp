@@ -22,13 +22,14 @@ struct Scene {
   Kepler k;
   io::GgaFix fix;
 
-  static convert::ConverterOptions stationHere() {
+  static convert::ConverterOptions stationHere(double mask) {
     convert::ConverterOptions o;
     o.stationOffset = 0;
+    o.observation.elevationMask = mask;
     return o;
   }
 
-  Scene() : converter(identity, stationHere()) {
+  explicit Scene(double mask = 0.05) : converter(identity, stationHere(mask)) {
     k.omega0 = std::remainder(kEarthRate * 7200 / M_PI, 2.0);
     converter.input(rtcm1019(k));
     converter.input(zm011({{{ssrz::GPS, {5}}}}, {{{ssrz::GPS, {5}}}}));
@@ -234,6 +235,16 @@ TEST_CASE("nothing is sent without satellites", "[spartn][generator]") {
   empty.time = gnss::GpsTime::fromWeekTow(2447, 7200);
   CHECK(g.epoch(empty, s.fix.position).empty());
   CHECK_FALSE(g.area());
+}
+
+TEST_CASE("a satellite left out is named with its reason", "[convert]") {
+  Scene s(2.0); // above the zenith: nothing is high enough
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  CHECK(epoch->stats.belowMask == 1);
+  REQUIRE(epoch->stats.leftOut.size() == 1);
+  CHECK(ssrz::satName(epoch->stats.leftOut[0].first) == "G05");
+  CHECK(epoch->stats.leftOut[0].second == "below the elevation mask");
 }
 
 TEST_CASE("only GPS, GLONASS, Galileo and BeiDou are sent",

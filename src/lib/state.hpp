@@ -9,6 +9,8 @@
 #include "lib/receiver_settings.hpp"
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace zzssr {
 
@@ -89,6 +91,8 @@ struct OutputState {
   int noEphemeris = 0;   ///< no matching, healthy broadcast ephemeris
   int belowMask = 0;     ///< too low in the sky
   int noAtmosphere = 0;  ///< not covered by the atmosphere corrections
+  /// The satellites left out of the last attempt, each with its reason.
+  std::vector<std::string> leftOut;
   bool stationSet = false;
   /// Announced position of the virtual reference station.
   double stationLatitude = 0, stationLongitude = 0; ///< [deg]

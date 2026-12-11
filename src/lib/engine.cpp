@@ -268,6 +268,9 @@ struct Engine::Impl {
     sent.noEphemeris = s.noEphemeris;
     sent.belowMask = s.belowMask;
     sent.noAtmosphere = s.noAtmosphere;
+    sent.leftOut.clear();
+    for (const auto &[sat, why] : s.leftOut)
+      sent.leftOut.push_back(ssrz::satName(sat) + " " + why);
     // a station description without observations is of no use
     if (e->observations.empty())
       return;
