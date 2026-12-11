@@ -90,6 +90,11 @@ Experimental, **does not work yet**. Off by default:
 - `--spartn-debug` enables UBX-RXM-COR and UBX-NAV-SIG on USB and logs every
   SPARTN frame sent (type, time tag, solution/processor id) and what the
   receiver makes of it (used or not, corrections applied per system).
+  Also the receiver's pseudorange residuals and the ephemeris issue numbers
+  sent; `--spartn-debug-raw` adds every frame as hex.
+- `--spartn-offset`, `--spartn-continuity`, `--spartn-siou`, `--spartn-area`,
+  `--spartn-aiou` and `--spartn-spacing` change the epoch, the continuity
+  assumed at start and the identifiers and grid of the area (see `--help`).
 - The receiver is reset once per run (UBX-CFG-RST, hot start) before it is
   configured; no RTCM is sent to it while it is being identified.
 - Orbit, clock, bias every epoch; area and atmosphere every 10 s.

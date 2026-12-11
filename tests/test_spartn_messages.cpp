@@ -5,6 +5,7 @@
 #include "spartn/messages.hpp"
 #include "spartn_decode.hpp"
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -361,6 +362,12 @@ TEST_CASE("frames are described for the debug log", "[spartn]") {
   Gad gad;
   gad.aiou = 3;
   gad.areas.resize(1);
+  gad.areas[0].id = 9;
+  gad.areas[0].latitude = 52.5;
+  gad.areas[0].longitude = 6.4;
+  gad.areas[0].latitudeCount = gad.areas[0].longitudeCount = 8;
+  gad.areas[0].latitudeSpacing = 3.2;
+  gad.areas[0].longitudeSpacing = 0.5;
   std::vector<uint8_t> second =
       encodeFrame(kAreaDefinition, 0, t, 6, 12, encode(gad), 2, false);
   bytes.insert(bytes.end(), second.begin(), second.end());
@@ -379,6 +386,7 @@ TEST_CASE("frames are described for the debug log", "[spartn]") {
   CHECK(has(lines[0], "CRC-24"));
   CHECK(has(lines[1], "2-0 GAD"));
   CHECK(has(lines[1], "AIOU 3"));
+  CHECK(has(lines[1], "area 9 NW 52.5/6.4, 8x8 nodes, 3.2/0.5 deg"));
   CHECK(has(lines[1], "time tag type 0 (16 bit)"));
   // damage is reported, not skipped
   bytes[bytes.size() / 2] ^= 0x10;
@@ -414,4 +422,28 @@ TEST_CASE("biases follow the order of the mask", "[spartn]") {
   CHECK(d.satellites[0].code[1].type == 2);
   CHECK(d.satellites[0].code[1].value == Approx(0.3).margin(0.0101));
   CHECK(d.satellites[0].code[2].type == 3);
+}
+
+TEST_CASE("a frame is dumped as hex", "[spartn]") {
+  Gad gad;
+  gad.areas.resize(1);
+  gnss::GpsTime t = gnss::GpsTime::fromWeekTow(2448, 490235);
+  std::vector<uint8_t> bytes =
+      encodeFrame(kAreaDefinition, 0, t, 6, 12, encode(gad));
+  std::vector<uint8_t> second =
+      encodeFrame(kAreaDefinition, 0, t, 6, 12, encode(gad));
+  bytes.insert(bytes.end(), second.begin(), second.end());
+  std::vector<std::string> lines = hexdump(bytes);
+  REQUIRE(lines.size() == 2);
+  std::string expected = "2-0 GAD";
+  CHECK(lines[0].compare(0, expected.size(), expected) == 0);
+  // the preamble is the first byte of the frame
+  CHECK(lines[0].find(": 73 ") != std::string::npos);
+  // two characters and a space per byte
+  CHECK(std::count(lines[0].begin(), lines[0].end(), ' ') >=
+        static_cast<long>(bytes.size() / 2));
+  bytes.push_back(0x55);
+  lines = hexdump(bytes);
+  REQUIRE(lines.size() == 3);
+  CHECK(lines[2] == "not a frame: 55");
 }

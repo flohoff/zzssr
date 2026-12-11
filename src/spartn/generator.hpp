@@ -32,6 +32,7 @@ struct GeneratorOptions {
   int processorId = 0; ///< 0..15
   int siou = 0;        ///< solution issue of update, 0..511
   int areaId = 0;
+  int aiou = 0; ///< area issue of update at the start, 0..15
   /// The area is a square of nodes x nodes grid points spaced `spacing`
   /// degrees apart (0.1 steps, up to 3.2). The rover is kept away from its edge
   /// by one spacing; when it gets closer a new area is made.
@@ -130,7 +131,7 @@ private:
   GeneratorOptions options_;
   GeneratorStats stats_;
   std::optional<Area> area_;
-  int aiou_ = 0;
+  int aiou_;
   std::optional<gnss::GpsTime> areaChanged_, atmosphereSent_;
   std::map<ssrz::SatId, Track> tracks_;
   gnss::GpsTime latest_; ///< the epoch of the latest messages

@@ -14,4 +14,8 @@ namespace spartn {
 /// frame end the list with a line saying so.
 std::vector<std::string> describe(const std::vector<uint8_t> &bytes);
 
+/// One line per frame: message type, subtype and name, then every byte in
+/// hex. Bytes that are not a frame end the list with a line of their own.
+std::vector<std::string> hexdump(const std::vector<uint8_t> &bytes);
+
 } // namespace spartn

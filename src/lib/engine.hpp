@@ -59,6 +59,8 @@ struct Config {
   /// Log what is sent to the receiver and what it makes of it. Needs `spartn`;
   /// the setup also enables the receiver's status messages.
   bool spartnDebug = false;
+  /// Log every SPARTN frame sent as hex.
+  bool spartnDebugRaw = false;
   /// Epoch of the SPARTN corrections relative to the GGA that triggers them
   /// [s]. The receiver drops corrections stamped later than its own time, so
   /// this is not positive; the frames are sent `outputDelay` after the GGA.
@@ -66,6 +68,10 @@ struct Config {
   /// Continuity credited to corrections when first seen [s], see
   /// spartn::GeneratorOptions::initialContinuity.
   double spartnContinuity = 0;
+  /// Identifiers of the solution and its area, as the service has them; the
+  /// spacing [deg] of the area's grid nodes.
+  int spartnSiou = 0, spartnArea = 0, spartnAiou = 0;
+  double spartnSpacing = 0.2;
   /// Identification and configuration of the receiver.
   ReceiverSettings receiver;
 };

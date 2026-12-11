@@ -287,3 +287,70 @@ TEST_CASE("the issue numbers given are listed", "[spartn][generator]") {
   REQUIRE(issued.size() == 1);
   CHECK(issued[0].second == ocb.satellites[0].iode);
 }
+
+TEST_CASE("the messages of an epoch name the same solution and area",
+          "[spartn][generator]") {
+  Scene s;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  auto all = frames(g.epoch(*epoch, s.fix.position));
+  std::optional<spartn::Gad> gad;
+  std::vector<spartn::Hpac> hpac;
+  std::vector<spartn::Ocb> ocb;
+  for (const spartn::Frame &f : all) {
+    if (f.type == spartn::kAreaDefinition)
+      gad = spartn_test::decodeGad(f.payload);
+    else if (f.type == spartn::kAtmosphere)
+      hpac.push_back(spartn_test::decodeHpac(
+          static_cast<spartn::System>(f.subtype), f.payload));
+    else if (f.type == spartn::kOrbitClockBias)
+      ocb.push_back(spartn_test::decodeOcb(
+          static_cast<spartn::System>(f.subtype), f.payload));
+  }
+  // the area is defined before it is used, in the same solution
+  REQUIRE(gad);
+  REQUIRE(!gad->areas.empty());
+  REQUIRE(!hpac.empty());
+  REQUIRE(!ocb.empty());
+  for (const spartn::Hpac &h : hpac) {
+    CHECK(h.siou == gad->siou);
+    CHECK(h.aiou == gad->aiou);
+    for (const spartn::HpacArea &a : h.areas) {
+      bool defined = false;
+      for (const spartn::Area &d : gad->areas)
+        defined = defined || d.id == a.id;
+      CHECK(defined);
+    }
+  }
+  for (const spartn::Ocb &o : ocb)
+    CHECK(o.siou == gad->siou);
+  // the area contains the rover
+  const spartn::Area &a = gad->areas[0];
+  double lat = gnss::degrees(s.fix.position.lat);
+  double lon = gnss::degrees(s.fix.position.lon);
+  CHECK(lat <= a.latitude);
+  CHECK(lat >= a.latitude - (a.latitudeCount - 1) * a.latitudeSpacing);
+  CHECK(lon >= a.longitude);
+  CHECK(lon <= a.longitude + (a.longitudeCount - 1) * a.longitudeSpacing);
+}
+
+TEST_CASE("the identifiers are those asked for", "[spartn][generator]") {
+  Scene s;
+  spartn::GeneratorOptions o;
+  o.siou = 258;
+  o.areaId = 5;
+  o.aiou = 1;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(), o);
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position))) {
+    if (f.type == spartn::kAreaDefinition) {
+      spartn::Gad gad = spartn_test::decodeGad(f.payload);
+      CHECK(gad.siou == 258);
+      CHECK(gad.aiou == 1);
+      REQUIRE(gad.areas.size() == 1);
+      CHECK(gad.areas[0].id == 5);
+    }
+  }
+}

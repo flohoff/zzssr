@@ -83,6 +83,7 @@ struct Engine::Impl {
   bool spartnSent = false;                       ///< the receiver gets SPARTN
   std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
   double spartnOffset = 0, spartnContinuity = 0; ///< as configured
+  bool rawDebug = false;                         ///< frames as hex
   double issueLogged = -1e9;                     ///< last issue number log
 
   ssrz::FrameParser frames;
@@ -118,6 +119,7 @@ struct Engine::Impl {
       : logger(log), output(std::move(out)), outputDelay(config.outputDelay),
         setup(config.receiver, log, output) {
     spartnOffset = config.spartnEpochOffset;
+    rawDebug = config.spartnDebugRaw;
     spartnContinuity = config.spartnContinuity;
     convert::DatumTransform datum;
     if (config.ssrDatum != config.refDatum) {
@@ -156,8 +158,9 @@ struct Engine::Impl {
            "no satellite antenna patterns: carrier phases will be off by "
            "decimetres");
     }
-    if (config.spartnDebug && !config.spartn)
-      throw std::runtime_error("--spartn-debug needs --spartn");
+    if ((config.spartnDebug || config.spartnDebugRaw) && !config.spartn)
+      throw std::runtime_error("--spartn-debug and --spartn-debug-raw need "
+                               "--spartn");
     if (config.spartnDebug)
       monitor = std::make_unique<receiver::UbxMonitor>();
     converter = std::make_unique<convert::Converter>(datum, options);
@@ -165,6 +168,10 @@ struct Engine::Impl {
     if (config.spartn) {
       spartn::GeneratorOptions generator;
       generator.initialContinuity = config.spartnContinuity;
+      generator.siou = config.spartnSiou;
+      generator.areaId = config.spartnArea;
+      generator.aiou = config.spartnAiou;
+      generator.spacing = config.spartnSpacing;
       spartn = std::make_unique<spartn::Generator>(
           converter->corrections(), converter->ephemerides(), generator);
     }
@@ -295,6 +302,9 @@ struct Engine::Impl {
                     spartnContinuity));
       }
       frames = spartn->epoch(*e, d.fix.position);
+      if (rawDebug)
+        for (const std::string &line : spartn::hexdump(frames))
+          note(Severity::Info, "spartn", "raw " + line);
       if (monitor) {
         for (const std::string &line : spartn::describe(frames))
           note(Severity::Info, "spartn", "sent " + line);

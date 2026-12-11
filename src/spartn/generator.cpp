@@ -132,7 +132,8 @@ std::vector<std::pair<ssrz::SatId, int>> Generator::issued() const {
 Generator::Generator(const osr::CorrectionStore &corrections,
                      const eph::EphemerisStore &ephemerides,
                      const GeneratorOptions &options)
-    : corrections_(corrections), ephemerides_(ephemerides), options_(options) {}
+    : corrections_(corrections), ephemerides_(ephemerides), options_(options),
+      aiou_(options.aiou) {}
 
 void Generator::emit(int type, System system, const gnss::GpsTime &t,
                      const std::vector<uint8_t> &payload,

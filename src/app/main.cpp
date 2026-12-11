@@ -31,9 +31,14 @@ namespace {
                        (u-blox ZED-X20P); the others still get RTCM
   --spartn-debug       log what is sent and what the receiver makes of it
                        (enables UBX-RXM-COR and UBX-NAV-SIG on USB)
+  --spartn-debug-raw   log every SPARTN frame sent as hex
   --spartn-offset S    epoch of the corrections from the GGA, not positive [0]
   --spartn-continuity S
                        continuity assumed for corrections at start [0]
+  --spartn-siou N      solution issue of update, 0..511 [0]
+  --spartn-area N      area ID, 0..255 [0]
+  --spartn-aiou N      area issue of update at the start, 0..15 [0]
+  --spartn-spacing D   grid node spacing of the area, 0.1..3.2 degrees [0.2]
 )"
 #else
 #define SPARTN_USAGE ""
@@ -89,7 +94,10 @@ struct Options {
   bool send = true;
   bool spartn = false;
   bool spartnDebug = false;
+  bool spartnDebugRaw = false;
   double spartnOffset = 0, spartnContinuity = 0;
+  int spartnSiou = 0, spartnArea = 0, spartnAiou = 0;
+  double spartnSpacing = 0.2;
   zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
@@ -118,8 +126,13 @@ std::optional<Options> parse(int argc, char **argv) {
       {"no-setup", no_argument, nullptr, 'N'},
       {"spartn", no_argument, nullptr, 'P'},
       {"spartn-debug", no_argument, nullptr, 'Q'},
+      {"spartn-debug-raw", no_argument, nullptr, 'Y'},
       {"spartn-offset", required_argument, nullptr, 'O'},
       {"spartn-continuity", required_argument, nullptr, 'K'},
+      {"spartn-siou", required_argument, nullptr, 'I'},
+      {"spartn-area", required_argument, nullptr, 'A'},
+      {"spartn-aiou", required_argument, nullptr, 'G'},
+      {"spartn-spacing", required_argument, nullptr, 'M'},
       {"antex", required_argument, nullptr, 'a'},
       {"datum", required_argument, nullptr, 'D'},
       {"ssr-datum", required_argument, nullptr, 'S'},
@@ -176,6 +189,9 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'Q':
       o.spartnDebug = true;
       break;
+    case 'Y':
+      o.spartnDebugRaw = true;
+      break;
     case 'O': {
       auto offset = number(optarg);
       if (!offset || *offset > 0)
@@ -186,6 +202,30 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'K':
       o.spartnContinuity = *v;
       break;
+    case 'I':
+    case 'A':
+    case 'G':
+    case 'M': {
+      auto value = number(optarg);
+      static const struct {
+        char option;
+        double lowest, highest;
+      } kRanges[] = {
+          {'I', 0, 511}, {'A', 0, 255}, {'G', 0, 15}, {'M', 0.1, 3.2}};
+      for (const auto &r : kRanges)
+        if (r.option == c &&
+            (!value || *value < r.lowest || *value > r.highest))
+          return std::nullopt;
+      if (c == 'I')
+        o.spartnSiou = static_cast<int>(*value);
+      else if (c == 'A')
+        o.spartnArea = static_cast<int>(*value);
+      else if (c == 'G')
+        o.spartnAiou = static_cast<int>(*value);
+      else
+        o.spartnSpacing = *value;
+      break;
+    }
     case 'a':
       o.antex = optarg;
       break;
@@ -254,8 +294,13 @@ int run(const Options &o, app::StreamLogger &log) {
   config.receiver.spartnReset = o.spartn;
   config.receiver.spartnDebug = o.spartnDebug;
   config.spartnDebug = o.spartnDebug;
+  config.spartnDebugRaw = o.spartnDebugRaw;
   config.spartnEpochOffset = o.spartnOffset;
   config.spartnContinuity = o.spartnContinuity;
+  config.spartnSiou = o.spartnSiou;
+  config.spartnArea = o.spartnArea;
+  config.spartnAiou = o.spartnAiou;
+  config.spartnSpacing = o.spartnSpacing;
   config.spartn = o.spartn;
   if (!o.send)
     config.receiver.enabled = false;
