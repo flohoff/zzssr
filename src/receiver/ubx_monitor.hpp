@@ -37,6 +37,7 @@ private:
   void correction(const std::vector<uint8_t> &payload,
                   std::vector<std::string> &lines);
   void signals(const std::vector<uint8_t> &payload);
+  void comms(const std::vector<uint8_t> &payload);
   std::string summary() const;
 
   std::vector<uint8_t> buffer_;
@@ -45,6 +46,12 @@ private:
   std::string signals_;                     ///< the latest UBX-NAV-SIG
   /// The latest pseudorange residuals, a line per satellite system.
   std::vector<std::string> residuals_;
+  /// The latest UBX-MON-COMMS record of the USB port, and what was reported.
+  struct Comms {
+    bool known = false;
+    uint32_t spartn = 0, skipped = 0, bytes = 0, overruns = 0;
+    uint32_t reportedSpartn = 0, reportedSkipped = 0;
+  } comms_;
   double summarised_ = -1;
 };
 

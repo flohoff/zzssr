@@ -15,8 +15,33 @@ enum : uint8_t {
   kClassRxm = 0x02,
   kIdCor = 0x34,
   kClassNav = 0x01,
-  kIdSig = 0x43
+  kIdSig = 0x43,
+  kClassInf = 0x04,
+  kClassMon = 0x0A,
+  kIdComms = 0x36
 };
+
+/// UBX-MON-COMMS: the header, then 40 bytes for each port.
+enum CommsLayout : size_t {
+  kComPorts = 1,
+  kComProtocols = 4,
+  kComFirst = 8,
+  kComBlock = 40,
+  kComPortId = 0,
+  kComRxBytes = 12,
+  kComOverruns = 18,
+  kComMessages = 20,
+  kComSkipped = 36,
+  kComProtocolCount = 4
+};
+
+/// The port number of USB in UBX-MON-COMMS (not in the manual) and the id
+/// of SPARTN among the protocols.
+enum : unsigned { kUsbPort = 0x0300, kCommsSpartn = 6 };
+
+/// UBX-INF message ids, which carry text.
+const char *const kInfNames[] = {"error", "warning", "notice", "test", "debug"};
+enum : size_t { kInfMessages = 5, kInfMaxText = 200 };
 
 /// UBX-RXM-COR payload: version, ebno, two reserved, statusInfo, msgType,
 /// msgSubType.
@@ -135,6 +160,21 @@ const char *sourceName(size_t source) {
   }
 }
 
+/// The text of an information message: printable characters only, cut off if
+/// long.
+std::string text(const std::vector<uint8_t> &payload) {
+  std::string out;
+  for (uint8_t c : payload) {
+    if (out.size() >= kInfMaxText) {
+      out += "...";
+      break;
+    }
+    if (c >= 0x20 && c < 0x7F)
+      out += static_cast<char>(c);
+  }
+  return out;
+}
+
 } // namespace
 
 std::string UbxMonitor::spartnName(int type, int subtype) {
@@ -192,6 +232,27 @@ void UbxMonitor::correction(const std::vector<uint8_t> &p,
                            now.c_str(), fresh ? "" : ", was ",
                            fresh ? "" : it->second.c_str()));
     it->second = now;
+  }
+}
+
+void UbxMonitor::comms(const std::vector<uint8_t> &p) {
+  if (p.size() < kComFirst)
+    return;
+  size_t ports = p[kComPorts];
+  for (size_t i = 0; i < ports && kComFirst + (i + 1) * kComBlock <= p.size();
+       ++i) {
+    size_t at = kComFirst + i * kComBlock;
+    if (u16(p, at + kComPortId) != kUsbPort)
+      continue;
+    uint32_t spartn = 0;
+    for (size_t k = 0; k < kComProtocolCount; ++k)
+      if (p[kComProtocols + k] == kCommsSpartn)
+        spartn = u16(p, at + kComMessages + 2 * k);
+    comms_.known = true;
+    comms_.spartn = spartn;
+    comms_.skipped = u32(p, at + kComSkipped);
+    comms_.bytes = u32(p, at + kComRxBytes);
+    comms_.overruns = u16(p, at + kComOverruns);
   }
 }
 
@@ -270,6 +331,11 @@ void UbxMonitor::frame(uint8_t cls, uint8_t id,
     correction(payload, lines);
   else if (cls == kClassNav && id == kIdSig)
     signals(payload);
+  else if (cls == kClassMon && id == kIdComms)
+    comms(payload);
+  else if (cls == kClassInf && id < kInfMessages)
+    lines.push_back(std::string("receiver says (") + kInfNames[id] +
+                    "): " + text(payload));
 }
 
 std::vector<std::string> UbxMonitor::input(const uint8_t *data, size_t size,
@@ -323,6 +389,17 @@ std::vector<std::string> UbxMonitor::input(const uint8_t *data, size_t size,
         "receiver signals: " +
         (signals_.empty() ? std::string("no UBX-NAV-SIG yet") : signals_));
     lines.insert(lines.end(), residuals_.begin(), residuals_.end());
+    if (comms_.known) {
+      lines.push_back(format(
+          "receiver USB port: %u SPARTN messages parsed (%u in the last "
+          "%.0f s), %u bytes skipped (%u more), %u bytes received, %u "
+          "overruns",
+          comms_.spartn, comms_.spartn - comms_.reportedSpartn, kInterval,
+          comms_.skipped, comms_.skipped - comms_.reportedSkipped, comms_.bytes,
+          comms_.overruns));
+      comms_.reportedSpartn = comms_.spartn;
+      comms_.reportedSkipped = comms_.skipped;
+    }
     counts_.clear();
   }
   return lines;

@@ -72,6 +72,16 @@ struct Config {
   /// spacing [deg] of the area's grid nodes.
   int spartnSiou = 0, spartnArea = 0, spartnAiou = 0;
   double spartnSpacing = 0.2;
+  int spartnNodes = 5;         ///< grid points per side, 2..8
+  bool spartnConstant = false; ///< atmosphere polynomials with a constant only
+  /// Area and atmosphere are sent this often [s].
+  double spartnAtmosphereInterval = 10;
+  /// Area and atmosphere are stamped this long before the epoch [s].
+  double spartnAtmosphereLag = 0;
+  /// Tests of the receiver: corrections all zero; no atmosphere.
+  bool spartnZero = false, spartnNoAtmosphere = false;
+  bool spartnNoIonosphere = false, spartnNoTroposphere = false;
+  bool spartnGadOnly = false, spartnNoGad = false, spartnEmptyHpac = false;
   /// Identification and configuration of the receiver.
   ReceiverSettings receiver;
 };

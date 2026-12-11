@@ -168,7 +168,9 @@ void Generator::placeArea(const gnss::LatLonHeight &rover,
     return lat >= south + inner && lat <= area_->latitude - inner &&
            lon >= area_->longitude + inner && lon <= east - inner;
   };
-  if (margin(spacing))
+  // a small area leaves less room: a quarter of its extent at most
+  const double inner = std::min(spacing, 0.25 * (options_.nodes - 1) * spacing);
+  if (margin(inner))
     return;
   // moving towards the edge is tolerated until the change is allowed again,
   // but never beyond the area
@@ -292,6 +294,13 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
     auto byType = [](const auto &a, const auto &b) { return a.type < b.type; };
     std::sort(o.phase.begin(), o.phase.end(), byType);
     std::sort(o.code.begin(), o.code.end(), byType);
+    if (options_.zero) {
+      o.radial = o.along = o.cross = o.clockCorrection = 0;
+      for (PhaseBias &b : o.phase)
+        b.value = 0;
+      for (CodeBias &b : o.code)
+        b.value = 0;
+    }
     m.satellites.push_back(std::move(o));
   }
   if (m.satellites.empty())
@@ -355,9 +364,21 @@ bool Generator::atmosphere(const std::vector<Satellite> &sats, System system,
   a.id = area_->id;
   a.nodes = options_.grid ? n : 0;
 
+  if (options_.emptyHpac) {
+    // the header and the area, neither troposphere nor ionosphere
+    bool any = std::any_of(sats.begin(), sats.end(), [&](const Satellite &s) {
+      return s.system == system;
+    });
+    if (!any)
+      return false;
+    m.areas = {a};
+    emit(kAtmosphere, system, t.plus(-options_.atmosphereLag), encode(m), out);
+    return true;
+  }
+
   std::vector<IonosphereSatellite> ions;
   for (const Satellite &s : sats) {
-    if (s.system != system)
+    if (s.system != system || !options_.ionosphere)
       continue;
     // the slant ionosphere at every node, seen from there
     std::vector<double> value(n, NAN);
@@ -392,18 +413,23 @@ bool Generator::atmosphere(const std::vector<Satellite> &sats, System system,
                               planeAt(*area_, plane, i)); // NaN stays
     ions.push_back(std::move(is));
   }
-  if (ions.empty())
+  if (options_.ionosphere) {
+    if (ions.empty())
+      return false;
+    std::sort(ions.begin(), ions.end(),
+              [](const auto &x, const auto &y) { return x.id < y.id; });
+    a.ionosphere = std::move(ions);
+  }
+  if (options_.troposphere)
+    for (const Satellite &s : sats)
+      if (s.system == system) {
+        a.troposphere = troposphere(s, rover, t);
+        break;
+      }
+  if (!a.ionosphere && !a.troposphere)
     return false;
-  std::sort(ions.begin(), ions.end(),
-            [](const auto &x, const auto &y) { return x.id < y.id; });
-  a.ionosphere = std::move(ions);
-  for (const Satellite &s : sats)
-    if (s.system == system) {
-      a.troposphere = troposphere(s, rover, t);
-      break;
-    }
   m.areas = {a};
-  emit(kAtmosphere, system, t, encode(m), out);
+  emit(kAtmosphere, system, t.plus(-options_.atmosphereLag), encode(m), out);
   return true;
 }
 
@@ -435,17 +461,22 @@ std::vector<uint8_t> Generator::epoch(const convert::Epoch &epoch,
     return out;
 
   placeArea(rover, t);
-  if (!atmosphereSent_ ||
-      t.since(*atmosphereSent_) >= options_.atmosphereInterval) {
+  if (options_.atmosphere &&
+      (!atmosphereSent_ ||
+       t.since(*atmosphereSent_) >= options_.atmosphereInterval)) {
     std::vector<uint8_t> frames;
-    for (System s : {System::GPS, System::GAL, System::BDS})
-      stats_.atmosphere |= atmosphere(sats, s, rover, t, frames);
-    if (stats_.atmosphere) {
-      Gad g;
-      g.siou = options_.siou;
-      g.aiou = aiou_;
-      g.areas = {*area_};
-      emit(kAreaDefinition, System::GPS, t, encode(g), out);
+    if (options_.hpac)
+      for (System s : {System::GPS, System::GAL, System::BDS})
+        stats_.atmosphere |= atmosphere(sats, s, rover, t, frames);
+    if (stats_.atmosphere || !options_.hpac) {
+      if (options_.gad) {
+        Gad g;
+        g.siou = options_.siou;
+        g.aiou = aiou_;
+        g.areas = {*area_};
+        emit(kAreaDefinition, System::GPS, t.plus(-options_.atmosphereLag),
+             encode(g), out);
+      }
       out.insert(out.end(), frames.begin(), frames.end());
       atmosphereSent_ = t;
     }

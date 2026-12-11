@@ -132,9 +132,18 @@ Setup::unicoreCommands(const zzssr::ReceiverSettings &s) {
 }
 
 /// CFG-MSGOUT-UBX_RXM_COR_USB and CFG-MSGOUT-UBX_NAV_SIG_USB.
+/// CFG-INFMSG flags: error, warning, notice, test and debug messages.
+enum InfFlags : uint8_t { kInfAll = 0x1F };
+
+/// UBX-MON-COMMS is sent once in this many navigation solutions.
+enum : uint8_t { kMonCommsRate = 5 };
+
 enum UbxOutputKey : uint32_t {
   kRxmCorUsb = 0x209106b9,
-  kNavSigUsb = 0x20910348
+  kNavSigUsb = 0x20910348,
+  kInfUbxUsb = 0x20920004, // not in the manual, after the I2C..SPI keys
+  kMonCommsUsb =
+      0x20910352 // likewise: I2C 0x4f, UART1 0x50, UART2 0x51, SPI 0x53
 };
 
 /// UBX-CFG-RST: which battery backed data is cleared, and how to reset.
@@ -170,6 +179,8 @@ std::string Setup::ubloxValset(const zzssr::ReceiverSettings &s) {
   if (s.spartnDebug) {
     item(payload, kRxmCorUsb, 1, 1);
     item(payload, kNavSigUsb, 1, 1);
+    item(payload, kInfUbxUsb, kInfAll, 1);
+    item(payload, kMonCommsUsb, kMonCommsRate, 1);
   }
   return ubxFrame(0x06, 0x8A, payload);
 }

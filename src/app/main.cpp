@@ -32,12 +32,28 @@ namespace {
   --spartn-debug       log what is sent and what the receiver makes of it
                        (enables UBX-RXM-COR and UBX-NAV-SIG on USB)
   --spartn-debug-raw   log every SPARTN frame sent as hex
+  --spartn-zero        send all orbit, clock and bias values as zero (test)
+  --spartn-no-atmosphere
+                       send orbit, clock and bias only (test)
+  --spartn-gad-only    send the area definition without atmosphere (test)
+  --spartn-no-gad      send the atmosphere without area definition (test)
+  --spartn-empty-hpac  send atmosphere messages without content (test)
+  --spartn-no-ionosphere
+  --spartn-no-troposphere
+                       leave that part out of the atmosphere (test)
   --spartn-offset S    epoch of the corrections from the GGA, not positive [0]
   --spartn-continuity S
                        continuity assumed for corrections at start [0]
   --spartn-siou N      solution issue of update, 0..511 [0]
   --spartn-area N      area ID, 0..255 [0]
   --spartn-aiou N      area issue of update at the start, 0..15 [0]
+  --spartn-atmosphere-interval S
+                       seconds between area and atmosphere messages, 0 = every
+                       epoch [10]
+  --spartn-atmosphere-lag S
+                       stamp area and atmosphere S seconds before the epoch [0]
+  --spartn-nodes N     grid points per side of the area, 2..8 [5]
+  --spartn-constant    atmosphere polynomials with a constant only (test)
   --spartn-spacing D   grid node spacing of the area, 0.1..3.2 degrees [0.2]
 )"
 #else
@@ -95,9 +111,16 @@ struct Options {
   bool spartn = false;
   bool spartnDebug = false;
   bool spartnDebugRaw = false;
+  bool spartnZero = false, spartnNoAtmosphere = false;
+  bool spartnNoIonosphere = false, spartnNoTroposphere = false;
+  bool spartnGadOnly = false, spartnNoGad = false, spartnEmptyHpac = false;
   double spartnOffset = 0, spartnContinuity = 0;
   int spartnSiou = 0, spartnArea = 0, spartnAiou = 0;
   double spartnSpacing = 0.2;
+  int spartnNodes = 5;
+  bool spartnConstant = false;
+  double spartnAtmosphereInterval = 10;
+  double spartnAtmosphereLag = 0;
   zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
@@ -127,12 +150,23 @@ std::optional<Options> parse(int argc, char **argv) {
       {"spartn", no_argument, nullptr, 'P'},
       {"spartn-debug", no_argument, nullptr, 'Q'},
       {"spartn-debug-raw", no_argument, nullptr, 'Y'},
+      {"spartn-zero", no_argument, nullptr, 'Z'},
+      {"spartn-no-atmosphere", no_argument, nullptr, 'W'},
+      {"spartn-gad-only", no_argument, nullptr, 'B'},
+      {"spartn-no-gad", no_argument, nullptr, 'C'},
+      {"spartn-empty-hpac", no_argument, nullptr, 'E'},
+      {"spartn-no-ionosphere", no_argument, nullptr, 'J'},
+      {"spartn-no-troposphere", no_argument, nullptr, 'L'},
       {"spartn-offset", required_argument, nullptr, 'O'},
       {"spartn-continuity", required_argument, nullptr, 'K'},
       {"spartn-siou", required_argument, nullptr, 'I'},
       {"spartn-area", required_argument, nullptr, 'A'},
       {"spartn-aiou", required_argument, nullptr, 'G'},
       {"spartn-spacing", required_argument, nullptr, 'M'},
+      {"spartn-nodes", required_argument, nullptr, 'X'},
+      {"spartn-constant", no_argument, nullptr, 'F'},
+      {"spartn-atmosphere-interval", required_argument, nullptr, 'U'},
+      {"spartn-atmosphere-lag", required_argument, nullptr, 'V'},
       {"antex", required_argument, nullptr, 'a'},
       {"datum", required_argument, nullptr, 'D'},
       {"ssr-datum", required_argument, nullptr, 'S'},
@@ -192,6 +226,27 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'Y':
       o.spartnDebugRaw = true;
       break;
+    case 'Z':
+      o.spartnZero = true;
+      break;
+    case 'W':
+      o.spartnNoAtmosphere = true;
+      break;
+    case 'B':
+      o.spartnGadOnly = true;
+      break;
+    case 'C':
+      o.spartnNoGad = true;
+      break;
+    case 'E':
+      o.spartnEmptyHpac = true;
+      break;
+    case 'J':
+      o.spartnNoIonosphere = true;
+      break;
+    case 'L':
+      o.spartnNoTroposphere = true;
+      break;
     case 'O': {
       auto offset = number(optarg);
       if (!offset || *offset > 0)
@@ -202,6 +257,30 @@ std::optional<Options> parse(int argc, char **argv) {
     case 'K':
       o.spartnContinuity = *v;
       break;
+    case 'X': {
+      auto nodes = number(optarg);
+      if (!nodes || *nodes < 2 || *nodes > 8 || *nodes != std::floor(*nodes))
+        return std::nullopt;
+      o.spartnNodes = static_cast<int>(*nodes);
+      break;
+    }
+    case 'F':
+      o.spartnConstant = true;
+      break;
+    case 'V': {
+      auto lag = number(optarg);
+      if (!lag || *lag < 0 || *lag > 600)
+        return std::nullopt;
+      o.spartnAtmosphereLag = *lag;
+      break;
+    }
+    case 'U': {
+      auto interval = number(optarg);
+      if (!interval || *interval < 0 || *interval > 600)
+        return std::nullopt;
+      o.spartnAtmosphereInterval = *interval;
+      break;
+    }
     case 'I':
     case 'A':
     case 'G':
@@ -295,12 +374,23 @@ int run(const Options &o, app::StreamLogger &log) {
   config.receiver.spartnDebug = o.spartnDebug;
   config.spartnDebug = o.spartnDebug;
   config.spartnDebugRaw = o.spartnDebugRaw;
+  config.spartnZero = o.spartnZero;
+  config.spartnNoAtmosphere = o.spartnNoAtmosphere;
+  config.spartnNoIonosphere = o.spartnNoIonosphere;
+  config.spartnGadOnly = o.spartnGadOnly;
+  config.spartnNoGad = o.spartnNoGad;
+  config.spartnEmptyHpac = o.spartnEmptyHpac;
+  config.spartnNoTroposphere = o.spartnNoTroposphere;
   config.spartnEpochOffset = o.spartnOffset;
   config.spartnContinuity = o.spartnContinuity;
   config.spartnSiou = o.spartnSiou;
   config.spartnArea = o.spartnArea;
   config.spartnAiou = o.spartnAiou;
   config.spartnSpacing = o.spartnSpacing;
+  config.spartnNodes = o.spartnNodes;
+  config.spartnConstant = o.spartnConstant;
+  config.spartnAtmosphereInterval = o.spartnAtmosphereInterval;
+  config.spartnAtmosphereLag = o.spartnAtmosphereLag;
   config.spartn = o.spartn;
   if (!o.send)
     config.receiver.enabled = false;

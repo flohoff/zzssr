@@ -354,3 +354,187 @@ TEST_CASE("the identifiers are those asked for", "[spartn][generator]") {
     }
   }
 }
+
+TEST_CASE("test options: zero corrections and no atmosphere",
+          "[spartn][generator]") {
+  Scene s;
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+
+  spartn::GeneratorOptions plain;
+  spartn::Generator real(s.converter.corrections(), s.converter.ephemerides(),
+                         plain);
+  auto reference = frames(real.epoch(*epoch, s.fix.position));
+  spartn::Ocb normal =
+      spartn_test::decodeOcb(spartn::System::GPS, reference.back().payload);
+  REQUIRE(normal.satellites.size() == 1);
+
+  spartn::GeneratorOptions o;
+  o.zero = true;
+  o.atmosphere = false;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(), o);
+  auto all = frames(g.epoch(*epoch, s.fix.position));
+  // only orbit, clock and bias messages
+  for (const spartn::Frame &f : all)
+    CHECK(f.type == spartn::kOrbitClockBias);
+  spartn::Ocb ocb =
+      spartn_test::decodeOcb(spartn::System::GPS, all.back().payload);
+  REQUIRE(ocb.satellites.size() == 1);
+  const spartn::OcbSatellite &z = ocb.satellites[0], &n = normal.satellites[0];
+  // the same satellite with the same masks and issue numbers, no values
+  CHECK(z.id == n.id);
+  CHECK(z.iode == n.iode);
+  CHECK(z.phase.size() == n.phase.size());
+  CHECK(z.code.size() == n.code.size());
+  CHECK(z.radial == 0);
+  CHECK(z.along == 0);
+  CHECK(z.cross == 0);
+  CHECK(z.clockCorrection == 0);
+  for (const spartn::PhaseBias &b : z.phase)
+    CHECK(b.value == 0);
+  for (const spartn::CodeBias &b : z.code)
+    CHECK(b.value == 0);
+}
+
+TEST_CASE("test options: one part of the atmosphere left out",
+          "[spartn][generator]") {
+  for (bool leaveIonosphere : {true, false}) {
+    Scene s;
+    spartn::GeneratorOptions o;
+    o.ionosphere = !leaveIonosphere;
+    o.troposphere = leaveIonosphere;
+    spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(),
+                        o);
+    auto epoch = s.converter.rover(s.fix);
+    REQUIRE(epoch);
+    bool seen = false;
+    for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position))) {
+      if (f.type != spartn::kAtmosphere)
+        continue;
+      spartn::Hpac h = spartn_test::decodeHpac(
+          static_cast<spartn::System>(f.subtype), f.payload);
+      REQUIRE(h.areas.size() == 1);
+      CHECK(h.areas[0].troposphere.has_value() == leaveIonosphere);
+      CHECK(h.areas[0].ionosphere.has_value() == !leaveIonosphere);
+      seen = true;
+    }
+    CHECK(seen);
+  }
+}
+
+TEST_CASE("test options: area definition and atmosphere apart",
+          "[spartn][generator]") {
+  struct Case {
+    bool gad, hpac, empty;
+    bool expectGad, expectHpac, expectContent;
+  };
+  const Case cases[] = {{true, false, false, true, false, false}, // GAD only
+                        {false, true, false, false, true, true},  // no GAD
+                        {true, true, true, true, true, false},    // empty
+                        {true, true, false, true, true, true}};   // normal
+  for (const Case &c : cases) {
+    Scene s;
+    spartn::GeneratorOptions o;
+    o.gad = c.gad;
+    o.hpac = c.hpac;
+    o.emptyHpac = c.empty;
+    spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(),
+                        o);
+    auto epoch = s.converter.rover(s.fix);
+    REQUIRE(epoch);
+    bool gad = false, hpac = false, content = false;
+    for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position))) {
+      if (f.type == spartn::kAreaDefinition)
+        gad = true;
+      if (f.type == spartn::kAtmosphere) {
+        hpac = true;
+        spartn::Hpac h = spartn_test::decodeHpac(
+            static_cast<spartn::System>(f.subtype), f.payload);
+        REQUIRE(h.areas.size() == 1);
+        content = h.areas[0].troposphere || h.areas[0].ionosphere;
+      }
+    }
+    CHECK(gad == c.expectGad);
+    CHECK(hpac == c.expectHpac);
+    if (hpac)
+      CHECK(content == c.expectContent);
+  }
+}
+
+TEST_CASE("the atmosphere interval is kept", "[spartn][generator]") {
+  for (double interval : {10.0, 0.0}) {
+    Scene s;
+    spartn::GeneratorOptions o;
+    o.atmosphereInterval = interval;
+    spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(),
+                        o);
+    auto epoch = s.converter.rover(s.fix);
+    REQUIRE(epoch);
+    auto count = [&] {
+      int gads = 0;
+      for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position)))
+        gads += f.type == spartn::kAreaDefinition;
+      return gads;
+    };
+    CHECK(count() == 1);
+    // the same epoch again: only a zero interval sends the area again
+    CHECK(count() == (interval == 0 ? 1 : 0));
+  }
+}
+
+TEST_CASE("area and atmosphere can be stamped earlier", "[spartn][generator]") {
+  Scene s;
+  spartn::GeneratorOptions o;
+  o.atmosphereLag = 5;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(), o);
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  uint32_t orbit = 0, area = 0, atmosphere = 0;
+  for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position))) {
+    if (f.type == spartn::kOrbitClockBias)
+      orbit = f.timeTag;
+    else if (f.type == spartn::kAreaDefinition)
+      area = f.timeTag;
+    else if (f.type == spartn::kAtmosphere)
+      atmosphere = f.timeTag;
+  }
+  REQUIRE(orbit);
+  CHECK(area == orbit - 5);
+  CHECK(atmosphere == orbit - 5);
+}
+
+TEST_CASE("a small area with constant polynomials", "[spartn][generator]") {
+  Scene s;
+  spartn::GeneratorOptions o;
+  o.nodes = 2;
+  o.spacing = 1.0;
+  o.gradient = false;
+  spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(), o);
+  auto epoch = s.converter.rover(s.fix);
+  REQUIRE(epoch);
+  bool atmosphere = false;
+  std::optional<spartn::Gad> gad;
+  for (const spartn::Frame &f : frames(g.epoch(*epoch, s.fix.position))) {
+    if (f.type == spartn::kAreaDefinition)
+      gad = spartn_test::decodeGad(f.payload);
+    if (f.type == spartn::kAtmosphere) {
+      spartn::Hpac h = spartn_test::decodeHpac(
+          static_cast<spartn::System>(f.subtype), f.payload);
+      REQUIRE(h.areas.size() == 1);
+      REQUIRE(h.areas[0].troposphere);
+      CHECK(!h.areas[0].troposphere->gradient);
+      atmosphere = true;
+    }
+  }
+  CHECK(atmosphere);
+  REQUIRE(gad);
+  REQUIRE(gad->areas.size() == 1);
+  const spartn::Area &a = gad->areas[0];
+  CHECK(a.latitudeCount == 2);
+  CHECK(a.longitudeSpacing == Approx(1.0));
+  // the rover is in it, and the area stays for the next epochs
+  double lat = gnss::degrees(s.fix.position.lat);
+  CHECK(lat <= a.latitude);
+  CHECK(lat >= a.latitude - 1.0);
+  CHECK(frames(g.epoch(*epoch, s.fix.position)).size() >= 1);
+}

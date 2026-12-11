@@ -790,3 +790,63 @@ TEST_CASE("the debug settings enable the receiver's status messages",
   CHECK(Setup::ubloxValset(plain).find(std::string("\xB9\x06\x91\x20", 4)) ==
         std::string::npos);
 }
+
+TEST_CASE("information messages of the receiver are passed on", "[receiver]") {
+  receiver::UbxMonitor m;
+  // UBX-INF-WARNING with a text and a control character
+  std::string text = "SPARTN: key missing\n";
+  std::string frame = ubx(0x04, 0x01, text);
+  auto lines =
+      m.input(reinterpret_cast<const uint8_t *>(frame.data()), frame.size(), 0);
+  REQUIRE(lines.size() == 1);
+  CHECK(lines[0] == "receiver says (warning): SPARTN: key missing");
+  // every kind of message is enabled
+  ReceiverSettings debug;
+  debug.spartnDebug = true;
+  // key 0x20920004 with all five flags
+  CHECK(Setup::ubloxValset(debug).find(
+            std::string("\x04\x00\x92\x20\x1F", 5)) != std::string::npos);
+}
+
+TEST_CASE("the USB port counters are reported", "[receiver]") {
+  // UBX-MON-COMMS: protocols UBX, NMEA, RTCM3, SPARTN; two ports
+  auto le = [](std::string &s, size_t at, uint32_t v, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+      s[at + i] = static_cast<char>(v >> 8 * i & 0xFF);
+  };
+  std::string p(8 + 2 * 40, '\0');
+  p[1] = 2;
+  p[4] = 0;
+  p[5] = 1;
+  p[6] = 5;
+  p[7] = 6;
+  // the first port is not USB and must be ignored
+  le(p, 8, 0x0400, 2);
+  le(p, 8 + 20 + 6, 999, 2);
+  // the second one is, with 213 SPARTN messages, 66 skipped bytes
+  le(p, 48, 0x0300, 2);
+  le(p, 48 + 12, 16222, 4);
+  le(p, 48 + 18, 3, 2);
+  le(p, 48 + 20 + 6, 213, 2);
+  le(p, 48 + 36, 66, 4);
+  receiver::UbxMonitor m;
+  std::string frame = ubx(0x0A, 0x36, p);
+  m.input(reinterpret_cast<const uint8_t *>(frame.data()), frame.size(), 0);
+  auto lines = m.input(nullptr, 0, receiver::UbxMonitor::kInterval);
+  CHECK(has(lines, "receiver USB port: 213 SPARTN messages parsed (213 in the "
+                   "last 10 s), 66 bytes skipped (66 more), 16222 bytes "
+                   "received, 3 overruns"));
+  // only what is new is reported the next time
+  le(p, 48 + 20 + 6, 223, 2);
+  frame = ubx(0x0A, 0x36, p);
+  m.input(reinterpret_cast<const uint8_t *>(frame.data()), frame.size(),
+          receiver::UbxMonitor::kInterval);
+  lines = m.input(nullptr, 0, 2 * receiver::UbxMonitor::kInterval);
+  CHECK(has(lines, "223 SPARTN messages parsed (10 in the last 10 s), 66 bytes "
+                   "skipped (0 more)"));
+  // the setting that makes the receiver send it
+  ReceiverSettings debug;
+  debug.spartnDebug = true;
+  CHECK(Setup::ubloxValset(debug).find(
+            std::string("\x52\x03\x91\x20\x05", 5)) != std::string::npos);
+}
