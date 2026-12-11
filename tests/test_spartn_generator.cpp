@@ -248,3 +248,27 @@ TEST_CASE("only GPS, Galileo and BeiDou are sent", "[spartn][generator]") {
   spartn::Generator g(s.converter.corrections(), s.converter.ephemerides());
   CHECK(g.epoch(*epoch, s.fix.position).empty());
 }
+
+TEST_CASE("credited continuity is only given at the start",
+          "[spartn][generator]") {
+  for (double credit : {0.0, 320.0}) {
+    Scene s;
+    spartn::GeneratorOptions o;
+    o.initialContinuity = credit;
+    spartn::Generator g(s.converter.corrections(), s.converter.ephemerides(),
+                        o);
+    auto epoch = s.converter.rover(s.fix);
+    REQUIRE(epoch);
+    auto all = frames(g.epoch(*epoch, s.fix.position));
+    spartn::Ocb ocb =
+        spartn_test::decodeOcb(spartn::System::GPS, all.back().payload);
+    REQUIRE(ocb.satellites.size() == 1);
+    const spartn::OcbSatellite &sat = ocb.satellites[0];
+    int expected = credit > 0 ? 7 : 0;
+    CHECK(sat.continuity == expected);
+    CHECK(sat.iodeContinuity == expected);
+    REQUIRE(!sat.phase.empty());
+    for (const spartn::PhaseBias &p : sat.phase)
+      CHECK(p.continuity == expected);
+  }
+}

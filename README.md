@@ -113,8 +113,9 @@ Tried, no change:
 - Solution/processor id 1/0 and 6/12; EOS on the last or on every OCB message.
 - SBAS on and off, receiver hot start before sending.
 
-Not tried: satellite yaw, non-zero URE in OCB; SPARTN 2.0.3 changes;
-comparison with an unencrypted real stream.
+Not tried: satellite yaw, non-zero URE in OCB; comparison with an
+unencrypted real stream. The receiver implements SPARTN 2.0.2 (manuals), which
+is the version used here.
 
 ## Specifications
 

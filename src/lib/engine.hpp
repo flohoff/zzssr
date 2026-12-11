@@ -59,6 +59,13 @@ struct Config {
   /// Log what is sent to the receiver and what it makes of it. Needs `spartn`;
   /// the setup also enables the receiver's status messages.
   bool spartnDebug = false;
+  /// Epoch of the SPARTN corrections relative to the GGA that triggers them
+  /// [s]. The receiver drops corrections stamped later than its own time, so
+  /// this is not positive; the frames are sent `outputDelay` after the GGA.
+  double spartnEpochOffset = 0;
+  /// Continuity credited to corrections when first seen [s], see
+  /// spartn::GeneratorOptions::initialContinuity.
+  double spartnContinuity = 0;
   /// Identification and configuration of the receiver.
   ReceiverSettings receiver;
 };

@@ -82,6 +82,7 @@ struct Engine::Impl {
 #endif
   bool spartnSent = false;                       ///< the receiver gets SPARTN
   std::unique_ptr<receiver::UbxMonitor> monitor; ///< with spartnDebug
+  double spartnOffset = 0, spartnContinuity = 0; ///< as configured
 
   ssrz::FrameParser frames;
   io::LineSplitter lines;
@@ -115,6 +116,8 @@ struct Engine::Impl {
   Impl(const Config &config, Logger &log, Output out)
       : logger(log), output(std::move(out)), outputDelay(config.outputDelay),
         setup(config.receiver, log, output) {
+    spartnOffset = config.spartnEpochOffset;
+    spartnContinuity = config.spartnContinuity;
     convert::DatumTransform datum;
     if (config.ssrDatum != config.refDatum) {
       if (!config.datums)
@@ -129,7 +132,8 @@ struct Engine::Impl {
     }
     convert::ConverterOptions options;
     options.stationOffset = config.stationOffset;
-    options.epochOffset = config.epochOffset;
+    options.epochOffset =
+        config.spartn ? config.spartnEpochOffset : config.epochOffset;
     options.observation.elevationMask = config.elevationMask;
     if (config.receiver.selectSystems) {
       const GnssSelection &g = config.receiver.systems;
@@ -157,9 +161,12 @@ struct Engine::Impl {
       monitor = std::make_unique<receiver::UbxMonitor>();
     converter = std::make_unique<convert::Converter>(datum, options);
 #ifdef ZZSSR_WITH_SPARTN
-    if (config.spartn)
-      spartn = std::make_unique<spartn::Generator>(converter->corrections(),
-                                                   converter->ephemerides());
+    if (config.spartn) {
+      spartn::GeneratorOptions generator;
+      generator.initialContinuity = config.spartnContinuity;
+      spartn = std::make_unique<spartn::Generator>(
+          converter->corrections(), converter->ephemerides(), generator);
+    }
 #else
     if (config.spartn)
       throw std::runtime_error("this build has no SPARTN support");
@@ -281,7 +288,10 @@ struct Engine::Impl {
       if (!spartnSent) {
         spartnSent = true;
         note(Severity::Info, "output",
-             "sending SPARTN to the " + setup.info().model + " receiver");
+             format("sending SPARTN to the %s receiver, epoch %+.1f s from the "
+                    "GGA, continuity %.0f s assumed",
+                    setup.info().model.c_str(), spartnOffset,
+                    spartnContinuity));
       }
       frames = spartn->epoch(*e, d.fix.position);
       if (monitor)

@@ -31,6 +31,9 @@ namespace {
                        (u-blox ZED-X20P); the others still get RTCM
   --spartn-debug       log what is sent and what the receiver makes of it
                        (enables UBX-RXM-COR and UBX-NAV-SIG on USB)
+  --spartn-offset S    epoch of the corrections from the GGA, not positive [0]
+  --spartn-continuity S
+                       continuity assumed for corrections at start [0]
 )"
 #else
 #define SPARTN_USAGE ""
@@ -86,6 +89,7 @@ struct Options {
   bool send = true;
   bool spartn = false;
   bool spartnDebug = false;
+  double spartnOffset = 0, spartnContinuity = 0;
   zzssr::ReceiverSettings setup;
   std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
   double elevation = 3;
@@ -104,32 +108,35 @@ std::optional<double> number(const char *text) {
 }
 
 std::optional<Options> parse(int argc, char **argv) {
-  static const option names[] = {{"dab", required_argument, nullptr, 'd'},
-                                 {"receiver", required_argument, nullptr, 'r'},
-                                 {"baud", required_argument, nullptr, 'b'},
-                                 {"no-send", no_argument, nullptr, 'n'},
-                                 {"rate", required_argument, nullptr, 'H'},
-                                 {"gnss", required_argument, nullptr, 'g'},
-                                 {"no-setup", no_argument, nullptr, 'N'},
-                                 {"spartn", no_argument, nullptr, 'P'},
-                                 {"spartn-debug", no_argument, nullptr, 'Q'},
-                                 {"antex", required_argument, nullptr, 'a'},
-                                 {"datum", required_argument, nullptr, 'D'},
-                                 {"ssr-datum", required_argument, nullptr, 'S'},
-                                 {"ref-datum", required_argument, nullptr, 'R'},
-                                 {"elevation", required_argument, nullptr, 'e'},
-                                 {"log-level", required_argument, nullptr, 'l'},
-                                 {"log-file", required_argument, nullptr, 'f'},
-                                 {"status", required_argument, nullptr, 's'},
-                                 {"record", required_argument, nullptr, 'w'},
-                                 {"serve", required_argument, nullptr, 't'},
-                                 {"help", no_argument, nullptr, 'h'},
-                                 {nullptr, 0, nullptr, 0}};
+  static const option names[] = {
+      {"dab", required_argument, nullptr, 'd'},
+      {"receiver", required_argument, nullptr, 'r'},
+      {"baud", required_argument, nullptr, 'b'},
+      {"no-send", no_argument, nullptr, 'n'},
+      {"rate", required_argument, nullptr, 'H'},
+      {"gnss", required_argument, nullptr, 'g'},
+      {"no-setup", no_argument, nullptr, 'N'},
+      {"spartn", no_argument, nullptr, 'P'},
+      {"spartn-debug", no_argument, nullptr, 'Q'},
+      {"spartn-offset", required_argument, nullptr, 'O'},
+      {"spartn-continuity", required_argument, nullptr, 'K'},
+      {"antex", required_argument, nullptr, 'a'},
+      {"datum", required_argument, nullptr, 'D'},
+      {"ssr-datum", required_argument, nullptr, 'S'},
+      {"ref-datum", required_argument, nullptr, 'R'},
+      {"elevation", required_argument, nullptr, 'e'},
+      {"log-level", required_argument, nullptr, 'l'},
+      {"log-file", required_argument, nullptr, 'f'},
+      {"status", required_argument, nullptr, 's'},
+      {"record", required_argument, nullptr, 'w'},
+      {"serve", required_argument, nullptr, 't'},
+      {"help", no_argument, nullptr, 'h'},
+      {nullptr, 0, nullptr, 0}};
   Options o;
   int c;
   while ((c = getopt_long(argc, argv, "h", names, nullptr)) != -1) {
     std::optional<double> v;
-    if (c == 'b' || c == 'e' || c == 's' || c == 'H') {
+    if (c == 'b' || c == 'e' || c == 's' || c == 'H' || c == 'K') {
       v = number(optarg);
       if (!v || *v < 0)
         return std::nullopt;
@@ -168,6 +175,16 @@ std::optional<Options> parse(int argc, char **argv) {
       break;
     case 'Q':
       o.spartnDebug = true;
+      break;
+    case 'O': {
+      auto offset = number(optarg);
+      if (!offset || *offset > 0)
+        return std::nullopt;
+      o.spartnOffset = *offset;
+      break;
+    }
+    case 'K':
+      o.spartnContinuity = *v;
       break;
     case 'a':
       o.antex = optarg;
@@ -237,6 +254,8 @@ int run(const Options &o, app::StreamLogger &log) {
   config.receiver.spartnReset = o.spartn;
   config.receiver.spartnDebug = o.spartnDebug;
   config.spartnDebug = o.spartnDebug;
+  config.spartnEpochOffset = o.spartnOffset;
+  config.spartnContinuity = o.spartnContinuity;
   config.spartn = o.spartn;
   if (!o.send)
     config.receiver.enabled = false;

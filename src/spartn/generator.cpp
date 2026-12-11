@@ -14,12 +14,12 @@ namespace {
 
 /// Corrections that are not within this age of a new epoch are a gap [s].
 constexpr double kGap = 1.5;
-/// Phase biases beyond this size are reduced by whole carrier cycles [m]; the
-/// field holds 16.38.
+/// Phase biases beyond this size are reduced by whole carrier cycles [m];
+/// the field holds 16.38.
 constexpr double kPhaseLimit = 15;
 
-/// A plane through values at the nodes of an area, least squares, nodes row by
-/// row from the north-west corner; NaN values are left out. The plane is
+/// A plane through values at the nodes of an area, least squares, nodes row
+/// by row from the north-west corner; NaN values are left out. The plane is
 /// anchored at the area centre, so offsets are measured from there.
 struct Plane {
   double constant = 0; ///< at the centre
@@ -115,8 +115,8 @@ int signalType(System system, const std::string &code) {
 /// Width of the ephemeris issue of data of a system's messages.
 int iodeBits(System system) { return system == System::GAL ? 10 : 8; }
 
-/// BeiDou geostationary satellites broadcast another message format, which a
-/// message of the first kind cannot name.
+/// BeiDou geostationary satellites broadcast another message format, which
+/// a message of the first kind cannot name.
 bool beidouGeostationary(int id) { return id <= 5 || id >= 59; }
 
 } // namespace
@@ -230,7 +230,10 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
     // how long the satellite and its ephemeris have been free of jumps
     auto [track, isNew] = tracks_.try_emplace(s.sat);
     Track &k = track->second;
-    if (isNew || t.since(k.seen) > kGap) {
+    if (isNew) {
+      k.started = k.iodeSince = t.plus(-options_.initialContinuity);
+      k.iode = o.iode;
+    } else if (t.since(k.seen) > kGap) {
       k.started = k.iodeSince = t;
       k.iode = o.iode;
     } else if (k.iode != o.iode) {
@@ -242,8 +245,8 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
     o.iodeContinuity = continuityIndicator(t.since(k.iodeSince));
 
     // SSRZ phase biases are cycle counts that may have grown by whole cycle
-    // ranges to stay continuous; the field is limited, so whole carrier cycles
-    // are taken off. A change of that number counts as a jump.
+    // ranges to stay continuous; the field is limited, so whole carrier
+    // cycles are taken off. A change of that number counts as a jump.
     for (const osr::ContinuousPhaseBias &p : s.low->phase) {
       int type = signalType(system, ssrz::signalName(s.sat.sys, p.signal));
       auto term = osr::phaseBias(*s.low, p.signal);
@@ -261,8 +264,10 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
         continue;
       auto [pt, fresh] = phaseTracks_.try_emplace({s.sat, p.signal});
       PhaseTrack &q = pt->second;
-      if (fresh || q.slips != term->slips || q.wraps != wraps ||
-          t.since(k.seen) > kGap || o.continuity == 0)
+      if (fresh)
+        q.since = t.plus(-options_.initialContinuity);
+      else if (q.slips != term->slips || q.wraps != wraps ||
+               t.since(k.seen) > kGap || o.continuity == 0)
         q.since = t;
       q.slips = term->slips;
       q.wraps = static_cast<int>(wraps);
@@ -300,9 +305,9 @@ Generator::troposphere(const Satellite &any, const gnss::LatLonHeight &rover,
   osr::SatelliteState zenith;
   zenith.elevation = gnss::kPi / 2;
 
-  // What the receiver adds to the hydrostatic part, which it derives from the
-  // average delay at height 0 and its own height, is everything else: wet
-  // delay and the service's corrections.
+  // What the receiver adds to the hydrostatic part, which it derives from
+  // the average delay at height 0 and its own height, is everything else:
+  // wet delay and the service's corrections.
   std::vector<double> rest(n);
   for (int i = 0; i < n; ++i) {
     gnss::Vec3 at = gnss::toEcef(node(i, rover.height));

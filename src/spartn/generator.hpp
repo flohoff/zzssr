@@ -47,6 +47,11 @@ struct GeneratorOptions {
   int ionosphereQuality = 5;  ///< 5: 0.28 TECU
   int troposphereQuality = 3; ///< 3: 4 cm
   int ure = 0;
+  /// Continuity credited to a satellite and its phase biases when it is first
+  /// seen [s]. The service gives no history: what was continuous before the
+  /// start is not known, but its biases are kept continuous unless a slip is
+  /// flagged. A change of ephemeris or a slip still starts counting at zero.
+  double initialContinuity = 0;
   /// 32 bit time tags; off: 16 bit tags, the second of the half day.
   bool fullTimeTag = true;
   /// Minimum time between two new areas [s]; the format allows one change per
