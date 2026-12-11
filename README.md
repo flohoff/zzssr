@@ -57,6 +57,7 @@ Release, built and uploaded by [tag2upload](https://gl.zz.de/zz/tag2upload):
 - Unicore: never saved in the receiver.
 - u-blox (protocol 27+, e.g. ZED-X20P): RAM layer only, never saved.
   `--gnss` and `--rate` via UBX-CFG-VALSET; SBAS is left alone.
+  Always sets 7 decimals in NMEA positions (CFG-NMEA-HIGHPREC).
 
 Quectel LC29H (BA, CA, DA, EA):
 

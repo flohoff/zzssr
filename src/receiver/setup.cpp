@@ -145,6 +145,8 @@ std::string Setup::ubloxValset(const zzssr::ReceiverSettings &s) {
       item(payload, key, enabled, 1);
   if (s.positionRate > 0)
     item(payload, 0x30210001, 1000 / s.positionRate, 2);
+  // CFG-NMEA-HIGHPREC: 7 instead of 5 decimals of minutes
+  item(payload, 0x10930006, 1, 1);
   return ubxFrame(0x06, 0x8A, payload);
 }
 
@@ -287,7 +289,7 @@ void Setup::identified(const std::string &vendor, const std::string &model,
     command(now);
     return;
   }
-  if (wanted && vendor == "u-blox" && protocol_ >= 27) {
+  if (vendor == "u-blox" && protocol_ >= 27) {
     dialect_ = Dialect::Ublox;
     commands_.push_back("UBX-CFG-VALSET");
     info_.setup = ReceiverInfo::Setup::Configuring;

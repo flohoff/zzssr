@@ -254,13 +254,15 @@ TEST_CASE("u-blox settings are one volatile VALSET", "[receiver]") {
     payload += static_cast<char>(on);
   }
   payload += std::string("\x01\x00\x21\x30\x64\x00", 6);
+  payload += std::string("\x06\x00\x93\x10\x01", 5);
   CHECK(Setup::ubloxValset(full()) == ubx(0x06, 0x8A, payload));
   ReceiverSettings rate;
   rate.positionRate = 1;
   CHECK(Setup::ubloxValset(rate) ==
         ubx(0x06, 0x8A,
             std::string("\0\1\0\0", 4) +
-                std::string("\x01\x00\x21\x30\xE8\x03", 6)));
+                std::string("\x01\x00\x21\x30\xE8\x03", 6) +
+                std::string("\x06\x00\x93\x10\x01", 5)));
 }
 
 TEST_CASE("a u-blox receiver is configured", "[receiver]") {
@@ -280,6 +282,16 @@ TEST_CASE("a u-blox receiver is configured", "[receiver]") {
   CHECK(d.state() == State::Ready);
   CHECK(d.setup.info().failedCommands == 0);
   CHECK(d.log.has("configured"));
+}
+
+TEST_CASE("a u-blox receiver is always set to high precision", "[receiver]") {
+  Device d;
+  double now = 0;
+  ublox(d, now);
+  CHECK(d.state() == State::Configuring);
+  CHECK(d.sent.back() == Setup::ubloxValset({}));
+  CHECK(d.sent.back().find(std::string("\x06\x00\x93\x10\x01", 5)) !=
+        std::string::npos);
 }
 
 TEST_CASE("a refused or unanswered u-blox setting", "[receiver]") {
