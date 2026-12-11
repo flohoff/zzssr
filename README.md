@@ -86,7 +86,8 @@ Experimental, **does not work yet**. Off by default:
 
 - SPARTN instead of RTCM for the u-blox ZED-X20P; other receivers still get
   RTCM. Needs receiver identification (not with `--no-setup` or `--no-send`).
-- GPS, Galileo, BeiDou; unencrypted. GLONASS and QZSS are not sent.
+- GPS, GLONASS, Galileo, BeiDou; unencrypted. QZSS is not sent. Time tags are in
+  each system's own time (BDS = GPS - 14 s, GLONASS = UTC + 3 h).
 - `--spartn-debug` enables UBX-RXM-COR, UBX-NAV-SIG, UBX-MON-COMMS and the
   UBX-INF messages on USB and logs every SPARTN frame sent and what the
   receiver makes of it: used or not, corrections applied per system, USB
@@ -123,7 +124,8 @@ numbers, zero corrections, polynomial types and grid sizes, GAD or HPAC alone,
 empty HPAC, SIOU/AIOU/area/solution ids, continuity, SBAS, hot start, port
 settings. pyspartn 1.1.2 decodes every frame sent.
 
-Not tried: satellite yaw, GLONASS.
+GLONASS works too (SPARTN is the source of its signals, code and carrier
+corrected). Not tried: satellite yaw.
 
 ## Specifications
 

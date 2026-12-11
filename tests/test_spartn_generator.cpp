@@ -236,11 +236,11 @@ TEST_CASE("nothing is sent without satellites", "[spartn][generator]") {
   CHECK_FALSE(g.area());
 }
 
-TEST_CASE("only GPS, Galileo and BeiDou are sent", "[spartn][generator]") {
+TEST_CASE("only GPS, GLONASS, Galileo and BeiDou are sent", "[spartn][generator]") {
   Scene s;
   auto epoch = s.converter.rover(s.fix);
   REQUIRE(epoch);
-  // pretend the epoch holds GLONASS and QZSS satellites too
+  // pretend the epoch holds satellites without corrections
   convert::SatelliteObservation glonass{}, qzss{};
   glonass.sat = {ssrz::GLO, 3};
   qzss.sat = {ssrz::QZS, 1};

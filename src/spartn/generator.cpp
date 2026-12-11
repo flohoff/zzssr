@@ -80,6 +80,9 @@ bool systemOf(int ssrzSystem, System &out) {
   case ssrz::BDS:
     out = System::BDS;
     return true;
+  case ssrz::GLO:
+    out = System::GLO;
+    return true;
   default:
     return false;
   }
@@ -89,6 +92,7 @@ bool systemOf(int ssrzSystem, System &out) {
 int signalType(System system, const std::string &code) {
   static const std::pair<const char *, int> kGps[] = {
       {"1C", 0}, {"2W", 1}, {"2L", 2}, {"5Q", 3}};
+  static const std::pair<const char *, int> kGlonass[] = {{"1C", 0}, {"2C", 1}};
   static const std::pair<const char *, int> kGalileo[] = {
       {"1C", 0}, {"5Q", 1}, {"7Q", 2}};
   static const std::pair<const char *, int> kBeiDou[] = {
@@ -103,6 +107,8 @@ int signalType(System system, const std::string &code) {
   switch (system) {
   case System::GPS:
     return search(kGps, 4);
+  case System::GLO:
+    return search(kGlonass, 2);
   case System::GAL:
     return search(kGalileo, 3);
   case System::BDS:
@@ -113,7 +119,12 @@ int signalType(System system, const std::string &code) {
 }
 
 /// Width of the ephemeris issue of data of a system's messages.
-int iodeBits(System system) { return system == System::GAL ? 10 : 8; }
+int iodeBits(System system) {
+  return system == System::GAL ? 10 : system == System::GLO ? 7 : 8;
+}
+
+/// GLONASS time is UTC plus three hours.
+enum : int { kGlonassOffset = 3 * 3600 };
 
 /// BeiDou geostationary satellites broadcast another message format, which
 /// a message of the first kind cannot name.
@@ -140,7 +151,11 @@ void Generator::emit(int type, System system, const gnss::GpsTime &t,
                      std::vector<uint8_t> &out) {
   // the time tag counts in the time scale of the satellite system; BeiDou
   // time runs 14 s behind GPS time
-  const gnss::GpsTime tag = system == System::BDS ? t.plus(-14) : t;
+  gnss::GpsTime tag = t;
+  if (system == System::BDS)
+    tag = t.plus(-14);
+  else if (system == System::GLO)
+    tag = t.plus(kGlonassOffset - options_.leapSeconds);
   std::vector<uint8_t> frame = encodeFrame(
       type, static_cast<int>(system), tag, options_.solutionId,
       options_.processorId, payload, kDefaultCrc, options_.fullTimeTag);
@@ -310,7 +325,8 @@ std::optional<Ocb> Generator::ocb(const std::vector<Satellite> &sats,
       [](const OcbSatellite &a, const OcbSatellite &b) { return a.id < b.id; });
   stats_.satellites[system == System::GPS   ? 0
                     : system == System::GAL ? 1
-                                            : 2] =
+                    : system == System::BDS ? 2
+                                            : 3] =
       static_cast<int>(m.satellites.size());
   return m;
 }
@@ -466,7 +482,7 @@ std::vector<uint8_t> Generator::epoch(const convert::Epoch &epoch,
        t.since(*atmosphereSent_) >= options_.atmosphereInterval)) {
     std::vector<uint8_t> frames;
     if (options_.hpac)
-      for (System s : {System::GPS, System::GAL, System::BDS})
+      for (System s : {System::GPS, System::GLO, System::GAL, System::BDS})
         stats_.atmosphere |= atmosphere(sats, s, rover, t, frames);
     if (stats_.atmosphere || !options_.hpac) {
       if (options_.gad) {
@@ -484,7 +500,7 @@ std::vector<uint8_t> Generator::epoch(const convert::Epoch &epoch,
 
   // the set ends with the last message of the epoch
   std::vector<Ocb> messages;
-  for (System s : {System::GPS, System::GAL, System::BDS})
+  for (System s : {System::GPS, System::GLO, System::GAL, System::BDS})
     if (auto m = ocb(sats, s, t))
       messages.push_back(std::move(*m));
   if (!messages.empty())

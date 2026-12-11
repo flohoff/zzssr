@@ -13,10 +13,10 @@
 ///    evaluates the SSRZ ionosphere (per satellite, slant) and troposphere
 ///    (zenith) at every node, and sends these values. The receiver
 ///    interpolates between the nodes. The area follows the rover.
-///  - Time tags carry GPS time for every constellation.
+///  - Time tags are in the time scale of the satellite system: GPS time, GPS
+///    time minus 14 s for BeiDou, UTC plus 3 hours for GLONASS.
 ///
-/// Receivers use GPS, Galileo and BeiDou with this (u-blox ZED-X20P does not
-/// apply GLONASS corrections); other satellites are left out.
+/// GPS, GLONASS, Galileo and BeiDou are sent; other satellites are left out.
 
 #include "convert/converter.hpp"
 #include "spartn/messages.hpp"
@@ -60,6 +60,7 @@ struct GeneratorOptions {
   /// Expected accuracy as the format codes it (0 = unknown).
   int ionosphereQuality = 5;  ///< 5: 0.28 TECU
   int troposphereQuality = 3; ///< 3: 4 cm
+  int leapSeconds = 18;       ///< GPS minus UTC, for the GLONASS time tags
   int ure = 2; ///< 2: 0.02 m; 0 (unknown) makes the X20 drop the corrections
   /// Continuity credited to a satellite and its phase biases when it is first
   /// seen [s]. The service gives no history: what was continuous before the
@@ -75,7 +76,7 @@ struct GeneratorOptions {
 
 /// What the last epoch contained.
 struct GeneratorStats {
-  int satellites[3] = {}; ///< GPS, Galileo, BeiDou in the OCB messages
+  int satellites[4] = {}; ///< GPS, Galileo, BeiDou, GLONASS in the OCB messages
   bool atmosphere = false;
   size_t bytes = 0;
 };
