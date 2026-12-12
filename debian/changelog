@@ -1,3 +1,17 @@
+zz-ssr (5) trixie; urgency=medium
+
+  * Name the satellites left out of an epoch and why
+  * Fall back to older atmosphere when grid values are unusable
+  * Forget satellites the service no longer sends
+  * Describe the purpose in the README and add an overview picture
+  * Explain error sources, PPP-RTK and the observation conversion
+  * Add a DAB reception section to the README
+  * Show the message names and update intervals of the corrections
+  * Link the current SSRZ and SPARTN specifications
+  * Find the antenna file by default and offer to download it
+
+ -- Florian Lohoff <f@zz.de>  Sat, 12 Dec 2026 10:08:50 +0100
+
 zz-ssr (4) trixie; urgency=medium
 
   * Use enum values instead of numeric constants
