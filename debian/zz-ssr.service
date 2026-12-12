@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 [Service]
 User=sapos-dab
 Group=sapos-dab
+# serial ports
+SupplementaryGroups=dialout plugdev
 EnvironmentFile=-/etc/default/zz-ssr
 ExecStart=/usr/bin/zzssr $ZZSSR_OPTS
 # the socket: /run/sapos-dab/sapos-dab, writable for the group
