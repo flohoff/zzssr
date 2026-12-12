@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+
+url=https://files.igs.org/pub/station/general/igs20.atx
+dir=/var/lib/zz-ssr
+file=$dir/igs20.atx
+
+# The first line of an ANTEX file names the format.
+valid() {
+    perl -e 'open F, $ARGV[0] or exit 1; $_ = <F>; exit(/ANTEX VERSION/ ? 0 : 1)' "$1"
+}
+
+download() {
+    tmp=$(mktemp "$dir/igs20.atx.XXXXXX")
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$tmp" "$url" || true
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$tmp" "$url" || true
+    else
+        echo "zz-ssr: neither curl nor wget is installed, antenna file not downloaded" >&2
+    fi
+    if valid "$tmp"; then
+        chmod 0644 "$tmp"
+        mv "$tmp" "$file"
+    else
+        rm -f "$tmp"
+        echo "zz-ssr: could not download $url; fetch it later and use --antex" >&2
+    fi
+}
+
+case "$1" in
+configure)
+    db_get zz-ssr/download-antex
+    # An existing file is kept: remove it and reconfigure to fetch a new one.
+    if [ "$RET" = true ] && [ ! -e "$file" ]; then
+        mkdir -p "$dir"
+        download
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

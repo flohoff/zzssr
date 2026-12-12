@@ -71,9 +71,14 @@ BSD-2-Clause, see `LICENSE`. `third_party/` has its own licenses.
 
 ## Antenna file
 
-`--antex` needs the IGS satellite antenna file `igs20.atx` (about 60 MB, not in the repo):
+zzssr needs the IGS satellite antenna file `igs20.atx` (about 60 MB, not in the repo).
+Without `--antex` it reads `/var/lib/zz-ssr/igs20.atx` (a different prefix
+changes the path, see `--help`):
 
-    curl -O https://files.igs.org/pub/station/general/igs20.atx
+    sudo mkdir -p /var/lib/zz-ssr
+    sudo curl -o /var/lib/zz-ssr/igs20.atx https://files.igs.org/pub/station/general/igs20.atx
+
+The Debian package asks at installation whether to download it.
 
 - Earlier releases: `https://files.igs.org/pub/station/general/pcv_archive/`
 - Update it regularly: satellites and their numbers change.
@@ -95,6 +100,7 @@ zzssr reads RTCM frames from a unix socket (`--dab`). Two ways to get them:
 
     build/zzssr --antex igs20.atx --datum contrib/etrf_adv-itrf.dat
     zzssr --antex igs20.atx      # installed: datum file from /usr/share/zz-ssr/contrib
+    zzssr                        # antenna file from /var/lib/zz-ssr/igs20.atx
     wradio -u /sapos/dab
 
 `/sapos` must exist and be writable (or use `--dab`).
@@ -346,6 +352,33 @@ Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
 The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
 
 ## Debian package
+
+Packages for amd64 and arm64 are in the repository <https://deb.zz.de>
+(Debian trixie, component `zz`).
+
+Download the signing key:
+
+    sudo install -d -m 0755 /etc/apt/keyrings
+    sudo curl -o /etc/apt/keyrings/zzrepo.asc https://deb.zz.de/zzrepo.asc
+
+Create `/etc/apt/sources.list.d/zz.sources`:
+
+    Types: deb
+    URIs: https://deb.zz.de/debian
+    Suites: trixie
+    Components: zz
+    Architectures: amd64 arm64
+    Signed-By: /etc/apt/keyrings/zzrepo.asc
+
+Then:
+
+    sudo apt update && sudo apt install zz-ssr
+
+The installation asks whether to download the antenna file (see above).
+To fetch a new one, remove `/var/lib/zz-ssr/igs20.atx` and run
+`sudo dpkg-reconfigure zz-ssr`.
+
+Build:
 
     gbp buildpackage -us -uc
 

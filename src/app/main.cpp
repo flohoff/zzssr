@@ -38,7 +38,7 @@ namespace {
 #endif
 
 const char *const kUsage =
-    R"(usage: zzssr --antex FILE [options]
+    R"(usage: zzssr [options]
   --dab PATH           unix socket wradio connects to [/sapos/dab]
   --receiver ADDRESS   serial device or tcp:host:port [/dev/ttyUSB0]
   --baud N             serial speed [115200]
@@ -49,7 +49,8 @@ const char *const kUsage =
   --serve [HOST:]PORT  pass the receiver's data on to TCP clients; HOST
                        defaults to 127.0.0.1, 0.0.0.0 allows all
   --no-setup           neither identify nor configure the receiver
-)" SPARTN_USAGE R"(  --antex FILE         satellite antennas (igs20.atx)
+)" SPARTN_USAGE
+    R"(  --antex FILE         satellite antennas [)" ZZSSR_ANTEX_FILE R"(]
   --datum FILE         datum definitions [)" ZZSSR_DATUM_FILE R"(]
   --ssr-datum NAME     frame of the corrections [ITRF20]
   --ref-datum NAME     frame of the positions [ETRF_R2025]
@@ -89,7 +90,8 @@ struct Options {
   bool spartnDebug = false;
   bool spartnDebugRaw = false;
   zzssr::ReceiverSettings setup;
-  std::string antex, datum, ssrDatum = "ITRF20", refDatum = "ETRF_R2025";
+  std::string antex = ZZSSR_ANTEX_FILE, datum, ssrDatum = "ITRF20",
+              refDatum = "ETRF_R2025";
   double elevation = 3;
   zzssr::Severity level = zzssr::Severity::Info;
   std::string logFile, record, serve;
@@ -214,7 +216,7 @@ std::optional<Options> parse(int argc, char **argv) {
       return std::nullopt;
     }
   }
-  if (optind != argc || o.antex.empty())
+  if (optind != argc)
     return std::nullopt;
   // only needed to transform between frames
   if (o.datum.empty() && o.ssrDatum != o.refDatum)
@@ -226,7 +228,8 @@ int run(const Options &o, app::StreamLogger &log) {
   using zzssr::Severity;
   std::ifstream antex(o.antex);
   if (!antex)
-    throw std::runtime_error("cannot open " + o.antex);
+    throw std::runtime_error("cannot open " + o.antex +
+                             ", the IGS antenna file igs20.atx (see --antex)");
   std::ifstream datum;
   zzssr::Config config;
   config.antennas = &antex;

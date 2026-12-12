@@ -12,9 +12,11 @@ Rules-Requires-Root: no
 Package: zz-ssr
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}
+Recommends: curl | wget
 Description: SSRZ to RTCM observation converter
  zzssr converts SSRZ corrections, received for example via DAB, into RTCM
  observations of a virtual reference station for a GNSS receiver.
  GPS, GLONASS, Galileo and BeiDou are supported.
  .
- The satellite antenna file (igs20.atx) is not included.
+ The satellite antenna file (igs20.atx) is not included; the installation
+ offers to download it.

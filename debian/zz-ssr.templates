@@ -1,0 +1,10 @@
+Template: zz-ssr/download-antex
+Type: boolean
+Default: true
+Description: Download the IGS satellite antenna file now?
+ zzssr needs the IGS satellite antenna file igs20.atx, which is not part
+ of this package. It is about 60 MB and is fetched from
+ https://files.igs.org/pub/station/general/igs20.atx.
+ .
+ The file is stored as /var/lib/zz-ssr/igs20.atx, where zzssr finds it by
+ default. If you decline, download it later and give its path with --antex.

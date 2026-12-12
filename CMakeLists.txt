@@ -114,6 +114,10 @@ include(GNUInstallDirs)
 set(DATUM_DIR ${CMAKE_INSTALL_FULL_DATADIR}/zz-ssr/contrib)
 target_compile_definitions(
   zzssr_program PRIVATE ZZSSR_DATUM_FILE="${DATUM_DIR}/etrf_adv-itrf.dat")
+# The antenna file is not part of the package; the Debian package can fetch it.
+target_compile_definitions(
+  zzssr_program
+  PRIVATE ZZSSR_ANTEX_FILE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/zz-ssr/igs20.atx")
 install(TARGETS zzssr_program DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES contrib/etrf_adv-itrf.dat DESTINATION ${DATUM_DIR})
 
@@ -181,6 +185,13 @@ if(PYTHON3)
                    $<TARGET_FILE:zzssr_program>)
   set_tests_properties(reconnect PROPERTIES TIMEOUT 120)
 endif()
+
+# The antenna file has a default place.
+add_test(NAME default_antex COMMAND zzssr_program --help)
+set_tests_properties(
+  default_antex
+  PROPERTIES PASS_REGULAR_EXPRESSION
+             "usage: zzssr \\[options\\].*--antex FILE +satellite antennas \\[[^]]*/lib/zz-ssr/igs20\\.atx\\]")
 
 find_program(PERL perl)
 add_test(NAME tools COMMAND ${PERL} ${CMAKE_SOURCE_DIR}/tests/test_tools.pl

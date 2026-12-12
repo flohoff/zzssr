@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    rm -f /var/lib/zz-ssr/igs20.atx /var/lib/zz-ssr/igs20.atx.??????
+    rmdir /var/lib/zz-ssr 2>/dev/null || true
+    if [ -e /usr/share/debconf/confmodule ]; then
+        . /usr/share/debconf/confmodule
+        db_purge
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
