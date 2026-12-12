@@ -5,26 +5,17 @@ GPS, GLONASS, Galileo and BeiDou.
 
 No vendor code, no disassembly: SSRZ spec and black-box comparison only.
 
+## Purpose
+
+A rover needs corrections to reach centimetre accuracy. The SAPOS SSRZ
+stream carries them in the DAB multiplex, so no mobile data link is needed.
+zzssr turns the stream into RTCM (observations) for the GNSS receiver.
+
+![Errors corrected by the SSRZ stream](doc/ssrz-corrections.svg)
+
 ## License
 
 BSD-2-Clause, see `LICENSE`. `third_party/` has its own licenses.
-
-## Build
-
-    cmake -S . -B build && cmake --build build && ctest --test-dir build
-
-Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
-The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
-
-## Debian package
-
-    gbp buildpackage -us -uc
-
-Release, built and uploaded by [tag2upload](https://gl.zz.de/zz/tag2upload):
-
-    gbp dch --release --commit
-    gbp tag
-    git push --follow-tags
 
 ## Antenna file
 
@@ -277,3 +268,20 @@ Where real data differs from spec v1.1.3:
 - Grid resolution exponent is PC(2,0), not PC(2,1,0).
 - ZM024 type code is `11 111 1101`.
 - Troposphere mapping parameter count is inferred as (h+1)(v+1).
+
+## Build
+
+    cmake -S . -B build && cmake --build build && ctest --test-dir build
+
+Tests need `libcatch2-dev`. Options: `-DSANITIZE=ON`, `-DCOVERAGE=ON`.
+The `demo_reference` test needs `-DSSRZ_DEMO=dir`: test_data of the SSRZ Python demo.
+
+## Debian package
+
+    gbp buildpackage -us -uc
+
+Release, built and uploaded by [tag2upload](https://gl.zz.de/zz/tag2upload):
+
+    gbp dch --release --commit
+    gbp tag
+    git push --follow-tags

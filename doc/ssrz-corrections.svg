@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1d3a"/>
+      <stop offset="0.35" stop-color="#2d5a8c"/>
+      <stop offset="1" stop-color="#cfe6f7"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c62828"/>
+    </marker>
+    <g id="sat">
+      <rect x="-12" y="-10" width="24" height="20" rx="3" fill="#eceff1" stroke="#455a64"/>
+      <rect x="-52" y="-6" width="36" height="12" fill="#1565c0" stroke="#0d47a1"/>
+      <rect x="16" y="-6" width="36" height="12" fill="#1565c0" stroke="#0d47a1"/>
+      <path d="M-34,-6 v12 M-25,-6 v12 M25,-6 v12 M34,-6 v12" stroke="#90caf9"/>
+      <circle cx="0" cy="12" r="3" fill="#ffb300"/>
+    </g>
+    <style>
+      .err  { fill: #fff; stroke: #c62828; stroke-width: 2; }
+      .fix  { fill: #e8f5e9; stroke: #2e7d32; stroke-width: 1.5; }
+      .note { fill: #f5f5f5; stroke: #757575; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .t    { fill: #212121; }
+      .te   { fill: #c62828; font-weight: bold; }
+      .tf   { fill: #1b5e20; font-weight: bold; }
+      .lead { stroke: #c62828; stroke-width: 1.5; fill: none; marker-end: url(#arrowRed); }
+      .sig  { stroke: #ffb300; stroke-width: 2.5; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="760" fill="#fff"/>
+  <rect width="1200" height="600" fill="url(#sky)"/>
+
+  <!-- ionosphere and troposphere -->
+  <rect y="240" width="1200" height="70" fill="#b39ddb" opacity="0.45"/>
+  <text x="1190" y="258" text-anchor="end" class="t" font-style="italic">Ionosphere (not to scale)</text>
+  <rect y="490" width="1200" height="70" fill="#80b3e6" opacity="0.55"/>
+  <text x="1018" y="552" text-anchor="end" class="t" font-style="italic">Troposphere (not to scale)</text>
+
+  <!-- ground -->
+  <rect y="600" width="1200" height="160" fill="#e8e1d3"/>
+  <path d="M0,600 H1200" stroke="#6d5d3d" stroke-width="3"/>
+
+  <!-- signal paths -->
+  <path class="sig" d="M250,145 L600,552"/>
+  <path class="sig" d="M600,145 L600,552"/>
+  <path class="sig" d="M950,145 L600,552"/>
+
+  <!-- satellites; the left one drawn twice: true and broadcast position -->
+  <use href="#sat" x="250" y="130"/>
+  <g opacity="0.45" stroke-dasharray="4 3"><use href="#sat" x="345" y="165"/></g>
+  <text x="345" y="196" text-anchor="middle" fill="#fff" font-size="11">position from broadcast ephemeris</text>
+  <path d="M300,134 L338,156" stroke="#fff" stroke-width="1.5" marker-end="url(#arrow)" opacity="0.9"/>
+  <use href="#sat" x="600" y="130"/>
+  <use href="#sat" x="950" y="130"/>
+  <text x="250" y="165" text-anchor="middle" fill="#fff" font-size="11">true position</text>
+  <text x="600" y="165" text-anchor="middle" fill="#fff" font-size="11">GPS / GLONASS / Galileo / BeiDou</text>
+
+  <!-- error callouts in the sky -->
+  <g>
+    <rect class="err" x="40" y="10" width="330" height="96" rx="8"/>
+    <rect class="fix" x="52" y="80" width="306" height="18" rx="4"/>
+    <text class="tf" x="60" y="93" font-size="12">ZM002 low rate: orbit corrections (with IOD)</text>
+    <text class="te" x="52" y="34">Orbit error</text>
+    <text class="t" x="52" y="52">Broadcast ephemeris differs from the true</text>
+    <text class="t" x="52" y="68">position (radial, along-track, cross-track)</text>
+    <path class="lead" d="M200,106 L236,116"/>
+  </g>
+  <g>
+    <rect class="err" x="440" y="10" width="330" height="96" rx="8"/>
+    <rect class="fix" x="452" y="80" width="306" height="18" rx="4"/>
+    <text class="tf" x="460" y="93" font-size="12">ZM002 low rate: clock corrections</text>
+    <text class="te" x="452" y="34">Satellite clock error</text>
+    <text class="t" x="452" y="52">Broadcast clock offset and drift differ from</text>
+    <text class="t" x="452" y="68">the true satellite clock</text>
+    <path class="lead" d="M560,106 L590,116"/>
+  </g>
+  <g>
+    <rect class="err" x="830" y="10" width="330" height="96" rx="8"/>
+    <rect class="fix" x="842" y="80" width="306" height="18" rx="4"/>
+    <text class="tf" x="850" y="93" font-size="12">ZM002 low rate: code and phase biases</text>
+    <text class="te" x="842" y="34">Signal biases</text>
+    <text class="t" x="842" y="52">Hardware delays per code and phase signal;</text>
+    <text class="t" x="842" y="68">needed for ambiguity resolution (RTK)</text>
+    <path class="lead" d="M960,106 L952,116"/>
+  </g>
+
+  <!-- ionosphere callout -->
+  <g>
+    <rect class="err" x="20" y="232" width="330" height="86" rx="8"/>
+    <text class="te" x="32" y="252">Ionospheric delay</text>
+    <text class="t" x="32" y="270">Slant delay, different per satellite and</text>
+    <text class="t" x="32" y="286">frequency; changes with place and time</text>
+    <rect class="fix" x="32" y="294" width="306" height="18" rx="4"/>
+    <text class="tf" x="40" y="307" font-size="12">ZM005 regional + ZM003 grid (STEC)</text>
+    <path class="lead" d="M350,275 L588,275"/>
+  </g>
+
+  <!-- troposphere callout -->
+  <g>
+    <rect class="err" x="20" y="482" width="330" height="86" rx="8"/>
+    <text class="te" x="32" y="502">Tropospheric delay</text>
+    <text class="t" x="32" y="520">Dry and wet part, depends on elevation</text>
+    <text class="t" x="32" y="536">and the weather at the rover</text>
+    <rect class="fix" x="32" y="544" width="306" height="18" rx="4"/>
+    <text class="tf" x="40" y="557" font-size="12">ZM004 troposphere (grid / regional)</text>
+    <path class="lead" d="M350,525 L588,525"/>
+  </g>
+
+  <!-- not in the stream -->
+  <g>
+    <rect class="note" x="850" y="330" width="320" height="108" rx="8"/>
+    <text class="t" x="862" y="350" font-weight="bold">Not in the stream, modelled by zzssr</text>
+    <text class="t" x="862" y="370">Satellite antenna phase centre (ANTEX)</text>
+    <text class="t" x="862" y="388">Phase wind-up</text>
+    <text class="t" x="862" y="406">Solid earth tide, Earth rotation (Sagnac)</text>
+    <text class="t" x="862" y="424">ITRF to ETRF datum shift</text>
+  </g>
+
+  <!-- rover -->
+  <g transform="translate(600 600)">
+    <rect x="-3" y="-44" width="6" height="20" fill="#455a64"/>
+    <ellipse cx="0" cy="-46" rx="22" ry="8" fill="#fbc02d" stroke="#795548" stroke-width="2"/>
+    <path d="M-38,-12 V-28 Q-38,-32 -34,-32 H-14 L-6,-42 H14 L22,-32 H34 Q38,-32 38,-28 V-12 Z" fill="#fbc02d" stroke="#795548" stroke-width="2"/>
+    <circle cx="-22" cy="-9" r="9" fill="#37474f" stroke="#212121" stroke-width="2"/>
+    <circle cx="22" cy="-9" r="9" fill="#37474f" stroke="#212121" stroke-width="2"/>
+    <circle cx="-22" cy="-9" r="3" fill="#b0bec5"/>
+    <circle cx="22" cy="-9" r="3" fill="#b0bec5"/>
+  </g>
+  <text x="548" y="586" text-anchor="end" class="t" font-weight="bold" font-size="12">Rover</text>
+
+  <!-- reference network, service centre and DAB path -->
+  <g fill="#455a64">
+    <path d="M60,600 l12,-34 l12,34 z"/><path d="M130,600 l12,-34 l12,34 z"/><path d="M200,600 l12,-34 l12,34 z"/>
+    <circle cx="72" cy="562" r="5" fill="#fbc02d"/><circle cx="142" cy="562" r="5" fill="#fbc02d"/><circle cx="212" cy="562" r="5" fill="#fbc02d"/>
+  </g>
+  <text x="140" y="620" text-anchor="middle" class="t" font-size="12">Reference network (SAPOS)</text>
+  <path d="M140,626 V660" stroke="#333" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="40" y="664" width="200" height="60" rx="8" fill="#fff" stroke="#333" stroke-width="2"/>
+  <text x="140" y="686" text-anchor="middle" class="t" font-weight="bold">SSRZ service centre</text>
+  <text x="140" y="704" text-anchor="middle" class="t" font-size="12">computes the corrections</text>
+  <path d="M240,694 H1050" stroke="#333" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="640" y="686" text-anchor="middle" class="t" font-size="12">SSRZ messages to the DAB multiplex</text>
+  <path d="M1050,694 V600" stroke="#333" stroke-width="2"/>
+
+  <!-- DAB tower and transmission -->
+  <g stroke="#37474f" stroke-width="3" fill="none">
+    <path d="M1050,600 L1036,505 M1050,600 L1064,505 M1036,505 L1050,470 L1064,505 M1040,545 H1060"/>
+  </g>
+  <circle cx="1050" cy="466" r="5" fill="#d32f2f"/>
+  <path d="M1066,450 q18,16 0,32 M1078,440 q28,26 0,52" stroke="#1976d2" stroke-width="2.5" fill="none"/>
+  <text x="1050" y="640" text-anchor="middle" class="t" font-size="12">DAB transmitter</text>
+  <path d="M1040,470 L644,580" stroke="#1976d2" stroke-width="3" stroke-dasharray="10 6" fill="none" marker-end="url(#arrow)"/>
+  <text x="840" y="514" text-anchor="middle" fill="#0d47a1" font-weight="bold" transform="rotate(-15 840 514)">DAB radio: SSRZ stream</text>
+
+  <!-- at the rover -->
+  <rect x="440" y="624" width="320" height="46" rx="8" fill="#fff" stroke="#333" stroke-width="2"/>
+  <text x="600" y="643" text-anchor="middle" class="t" font-weight="bold">DAB receiver + zzssr</text>
+  <text x="600" y="660" text-anchor="middle" class="t" font-size="12">SSRZ to RTCM for the GNSS receiver</text>
+</svg>
