@@ -76,6 +76,19 @@ BSD-2-Clause, see `LICENSE`. `third_party/` has its own licenses.
 - Earlier releases: `https://files.igs.org/pub/station/general/pcv_archive/`
 - Update it regularly: satellites and their numbers change.
 
+## DAB reception
+
+The SSRZ stream is a data service in the DAB multiplex (channel 5C).
+zzssr reads RTCM frames from a unix socket (`--dab`). Two ways to get them:
+
+- [wradio-c100](https://github.com/flohoff/wradio-c100): Linux software for
+  the wRadio C100 USB DAB receiver. `wradio-sapos -u <socket>` sends the
+  frames to a listening unix socket, `--ntrip` to an NTRIP caster.
+- [zz-si468x-dab-usb](https://github.com/flohoff/zz-si468x-dab-usb): an
+  experimental DAB data receiver board with an Si468x. It appears as a USB
+  serial device and passes the frames through. zzssr has no serial DAB input;
+  a bridge to the socket is needed (untested).
+
 ## Run
 
     build/zzssr --antex igs20.atx --datum contrib/etrf_adv-itrf.dat
