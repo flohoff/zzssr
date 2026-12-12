@@ -62,7 +62,7 @@
   <g>
     <rect class="err" x="40" y="10" width="330" height="96" rx="8"/>
     <rect class="fix" x="52" y="80" width="306" height="18" rx="4"/>
-    <text class="tf" x="60" y="93" font-size="12">ZM002 low rate: orbit corrections (with IOD)</text>
+    <text class="tf" x="60" y="93" font-size="12">ZM002 (every 30 s): orbit corrections, IOD</text>
     <text class="te" x="52" y="34">Orbit error</text>
     <text class="t" x="52" y="52">Broadcast ephemeris differs from the true</text>
     <text class="t" x="52" y="68">position (radial, along-track, cross-track)</text>
@@ -71,7 +71,7 @@
   <g>
     <rect class="err" x="440" y="10" width="330" height="96" rx="8"/>
     <rect class="fix" x="452" y="80" width="306" height="18" rx="4"/>
-    <text class="tf" x="460" y="93" font-size="12">ZM002 low rate: clock corrections</text>
+    <text class="tf" x="460" y="93" font-size="12">ZM002 clock (30 s) + ZM001 clock (5 s)</text>
     <text class="te" x="452" y="34">Satellite clock error</text>
     <text class="t" x="452" y="52">Broadcast clock offset and drift differ from</text>
     <text class="t" x="452" y="68">the true satellite clock</text>
@@ -80,7 +80,7 @@
   <g>
     <rect class="err" x="830" y="10" width="330" height="96" rx="8"/>
     <rect class="fix" x="842" y="80" width="306" height="18" rx="4"/>
-    <text class="tf" x="850" y="93" font-size="12">ZM002 low rate: code and phase biases</text>
+    <text class="tf" x="850" y="93" font-size="12">ZM002 (every 30 s): code and phase biases</text>
     <text class="te" x="842" y="34">Signal biases</text>
     <text class="t" x="842" y="52">Hardware delays per code and phase signal;</text>
     <text class="t" x="842" y="68">needed for ambiguity resolution (RTK)</text>
@@ -94,7 +94,7 @@
     <text class="t" x="32" y="270">Slant delay, different per satellite and</text>
     <text class="t" x="32" y="286">frequency; changes with place and time</text>
     <rect class="fix" x="32" y="294" width="306" height="18" rx="4"/>
-    <text class="tf" x="40" y="307" font-size="12">ZM005 regional + ZM003 grid (STEC)</text>
+    <text class="tf" x="40" y="307" font-size="12">ZM005 regional + ZM003 grid (each 30 s)</text>
     <path class="lead" d="M350,275 L588,275"/>
   </g>
 
@@ -105,7 +105,7 @@
     <text class="t" x="32" y="520">Dry and wet part, depends on elevation</text>
     <text class="t" x="32" y="536">and the weather at the rover</text>
     <rect class="fix" x="32" y="544" width="306" height="18" rx="4"/>
-    <text class="tf" x="40" y="557" font-size="12">ZM004 troposphere (grid / regional)</text>
+    <text class="tf" x="40" y="557" font-size="12">ZM004 grid + ZM007 regional (each 30 s)</text>
     <path class="lead" d="M350,525 L588,525"/>
   </g>
 

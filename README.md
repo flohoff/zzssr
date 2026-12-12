@@ -19,20 +19,22 @@ corrections in the DAB multiplex, so the rover needs no mobile data link.
 Corrected by the SSRZ stream:
 
 - Satellite orbit: the broadcast ephemeris is off by about a metre. SSRZ
-  sends radial, along-track and cross-track corrections to it (ZM002).
+  sends radial, along-track and cross-track corrections to it (ZM002, every
+  30 s).
 - Satellite clock: the broadcast clock is off by about a metre. SSRZ sends an
-  offset and a drift (ZM002).
+  offset and a drift (ZM002, every 30 s) and a fast clock update (ZM001,
+  every 5 s).
 - Code biases: each signal has its own hardware delay in the satellite. They
-  matter when signals are combined (ZM002).
+  matter when signals are combined (ZM002, every 30 s).
 - Phase biases: the same for the carrier phase. They keep the ambiguities
-  integer, so the rover can fix them (ZM002).
+  integer, so the rover can fix them (ZM002, every 30 s).
 - Ionosphere: charged particles delay the code and advance the phase, by
   metres up to tens of metres. The effect depends on frequency, satellite
   direction and time. SSRZ sends a global model, regional values per
-  satellite and a residual on a grid (ZM005, ZM003).
+  satellite and a residual on a grid (ZM006, ZM005, ZM003, every 30 s).
 - Troposphere: the neutral atmosphere delays all signals by 2 to 25 m,
   depending on elevation. SSRZ sends scale factors to a model and residuals
-  on a grid (ZM004).
+  on a grid (ZM004, ZM007, every 30 s).
 
 Computed by zzssr, not in the stream:
 
