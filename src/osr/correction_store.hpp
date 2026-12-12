@@ -146,6 +146,8 @@ private:
 
   void addLowRate(const ssrz::LowRate &m, const ssrz::LowRateMeta &meta);
   void addHighRate(const ssrz::HighRate &m);
+  /// Drop satellites without a correction for longer than the history.
+  void forgetGone(const gnss::GpsTime &now);
   /// The set of the interval with time tag `tag`, created if necessary.
   AtmosphereSet &atmosphereAt(int tag, const ssrz::Metadata &metadata);
   ContinuousPhaseBias continuous(const ssrz::SatId &sat,

@@ -124,6 +124,26 @@ TEST_CASE("history is limited", "[store]") {
   CHECK(s.lowRates(kSat).back().data.clock[0] == 39);
 }
 
+TEST_CASE("a satellite that is no longer sent is forgotten", "[store]") {
+  CorrectionStore s;
+  ssrz::LowRate other = lowRate(0, 1);
+  other.sats[0].sat = {ssrz::GPS, 6};
+  s.setReference(at(59400));
+  s.add(lowRate(0, 1), metadata());
+  s.add(highRate(0, 1), metadata());
+  s.add(other, metadata());
+  CHECK(s.satellites().size() == 2);
+  // G06 keeps coming, G05 stops
+  for (int i = 1; i <= 11; ++i) {
+    s.setReference(at(59400 + 30 * i));
+    other.time = 30 * i;
+    s.add(other, metadata());
+  }
+  REQUIRE(s.satellites().size() == 1);
+  CHECK(s.satellites()[0].id == 6);
+  CHECK(s.highRates(kSat).empty());
+}
+
 TEST_CASE("high rate values belong to one low rate interval", "[store]") {
   CorrectionStore s = timed();
   s.add(lowRate(150, 1), metadata());

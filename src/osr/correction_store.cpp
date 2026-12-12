@@ -157,6 +157,17 @@ void CorrectionStore::addLowRate(const ssrz::LowRate &m,
       e.phase.push_back(continuous(sat.sat, b, meta.phaseRange, time));
     insert(low_[sat.sat], std::move(e), history_);
   }
+  forgetGone(time);
+}
+
+void CorrectionStore::forgetGone(const gnss::GpsTime &now) {
+  // a satellite the service stopped sending would else be listed for ever
+  for (auto it = low_.begin(); it != low_.end();)
+    it = now.since(it->second.back().time) > history_ ? low_.erase(it)
+                                                      : std::next(it);
+  for (auto it = high_.begin(); it != high_.end();)
+    it = now.since(it->second.back().time) > history_ ? high_.erase(it)
+                                                      : std::next(it);
 }
 
 void CorrectionStore::addHighRate(const ssrz::HighRate &m) {
