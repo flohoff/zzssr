@@ -1,0 +1,19 @@
+[Unit]
+Description=SSRZ to RTCM converter (zzssr)
+# never give up restarting
+StartLimitIntervalSec=0
+
+[Service]
+User=sapos-dab
+Group=sapos-dab
+EnvironmentFile=-/etc/default/zz-ssr
+ExecStart=/usr/bin/zzssr $ZZSSR_OPTS
+# the socket: /run/sapos-dab/sapos-dab, writable for the group
+RuntimeDirectory=sapos-dab
+RuntimeDirectoryPreserve=yes
+UMask=0007
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

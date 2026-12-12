@@ -1,0 +1,2 @@
+# Options of the zz-ssr service, see zzssr --help
+ZZSSR_OPTS="--receiver /dev/ttyUSB0 --status 60"

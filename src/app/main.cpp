@@ -1,11 +1,11 @@
 /// \file
 /// zzssr: connects a DAB receiver and a GNSS receiver to the library.
 ///
-/// wradio delivers the correction stream through a unix socket, the GNSS
-/// receiver hangs on a serial port. One thread waits for both with poll(),
-/// hands the data to the engine and writes the engine's corrections back to
-/// the receiver. Everything platform specific lives in this directory; the
-/// library knows none of it.
+/// The correction stream comes through a unix socket (wradio) or a serial port,
+/// the GNSS receiver hangs on a serial port. One thread waits for both with
+/// poll(), hands the data to the engine and writes the engine's corrections
+/// back to the receiver. Everything platform specific lives in this directory;
+/// the library knows none of it.
 
 #include "app/console.hpp"
 #include "app/links.hpp"
@@ -22,6 +22,7 @@
 
 #include <getopt.h>
 #include <poll.h>
+#include <unistd.h>
 
 namespace {
 
@@ -39,7 +40,10 @@ namespace {
 
 const char *const kUsage =
     R"(usage: zzssr [options]
-  --dab PATH           unix socket wradio connects to [/sapos/dab]
+  --dab ADDRESS        unix:PATH to listen on for wradio, or a serial device
+                       sending RTCM [unix:/run/user/UID/sapos-dab, as a
+                       service unix:$RUNTIME_DIRECTORY/sapos-dab]
+  --dab-baud N         serial speed of the DAB receiver [115200]
   --receiver ADDRESS   serial device or tcp:host:port [/dev/ttyUSB0]
   --baud N             serial speed [115200]
   --no-send            write nothing to the receiver (implies --no-setup)
@@ -63,10 +67,10 @@ const char *const kUsage =
 
 volatile std::sig_atomic_t stop = 0;
 
-/// A receiver link without data for this long is reopened [s]. Covers failures
+/// A link without data for this long is reopened [s]. Covers failures
 /// that report no error, such as a dead network connection.
 constexpr double kReceiverSilence = 15;
-/// Pause before the receiver is opened again [s].
+/// Pause before a link is opened again [s].
 constexpr double kReopen = 2;
 
 /// Wall clock time for recordings [s since 1970].
@@ -82,9 +86,18 @@ double monotonic() {
       .count();
 }
 
+/// The socket in the service's RuntimeDirectory=, else in the user's run dir.
+std::string defaultDab() {
+  if (const char *dirs = std::getenv("RUNTIME_DIRECTORY"); dirs && *dirs) {
+    std::string list = dirs; // colon separated
+    return "unix:" + list.substr(0, list.find(':')) + "/sapos-dab";
+  }
+  return "unix:/run/user/" + std::to_string(getuid()) + "/sapos-dab";
+}
+
 struct Options {
-  std::string dab = "/sapos/dab", receiver = "/dev/ttyUSB0";
-  int baud = 115200;
+  std::string dab = defaultDab(), receiver = "/dev/ttyUSB0";
+  int baud = 115200, dabBaud = 115200;
   bool send = true;
   bool spartn = false;
   bool spartnDebug = false;
@@ -107,9 +120,59 @@ std::optional<double> number(const char *text) {
   return v;
 }
 
+/// Keeps a link open: reopens it after errors and silence.
+struct Keeper {
+  app::ReceiverLink &link;
+  std::string address;
+  const char *source;
+  double retry = 0, lastData = 0;
+  std::string lastError{};
+  bool connected = false; // the link is open
+  bool silent = false;    // reopened for lack of data, none since
+
+  /// \return true if the link was just opened
+  bool maintain(zzssr::Logger &log, double now) {
+    using zzssr::Severity;
+    // The link can close on reading or writing: unplugged, or the connection
+    // broke. It is then opened again until that succeeds.
+    if (connected && link.fd() < 0) {
+      log.log(Severity::Warning, source, "connection lost, reconnecting");
+      connected = false;
+      retry = now + kReopen;
+    }
+    if (connected && now - lastData > kReceiverSilence) {
+      log.log(silent ? Severity::Debug : Severity::Warning, source,
+              "no data, reopening");
+      silent = true;
+      link.close();
+      connected = false;
+      retry = now;
+    }
+    if (connected || now < retry)
+      return false;
+    std::string error = link.open();
+    if (error.empty()) {
+      log.log(silent ? Severity::Debug : Severity::Info, source,
+              "opened " + address);
+      connected = true;
+      lastData = now;
+    } else if (error != lastError) { // say it once, then retry quietly
+      log.log(Severity::Error, source, error);
+    }
+    lastError = error;
+    retry = now + kReopen;
+    return connected;
+  }
+  void received(double now) {
+    lastData = now;
+    silent = false;
+  }
+};
+
 std::optional<Options> parse(int argc, char **argv) {
   static const option names[] = {
       {"dab", required_argument, nullptr, 'd'},
+      {"dab-baud", required_argument, nullptr, 'B'},
       {"receiver", required_argument, nullptr, 'r'},
       {"baud", required_argument, nullptr, 'b'},
       {"no-send", no_argument, nullptr, 'n'},
@@ -135,7 +198,7 @@ std::optional<Options> parse(int argc, char **argv) {
   int c;
   while ((c = getopt_long(argc, argv, "h", names, nullptr)) != -1) {
     std::optional<double> v;
-    if (c == 'b' || c == 'e' || c == 's' || c == 'H') {
+    if (c == 'b' || c == 'B' || c == 'e' || c == 's' || c == 'H') {
       v = number(optarg);
       if (!v || *v < 0)
         return std::nullopt;
@@ -143,6 +206,9 @@ std::optional<Options> parse(int argc, char **argv) {
     switch (c) {
     case 'd':
       o.dab = optarg;
+      break;
+    case 'B':
+      o.dabBaud = static_cast<int>(*v);
       break;
     case 'r':
       o.receiver = optarg;
@@ -262,7 +328,12 @@ int run(const Options &o, app::StreamLogger &log) {
       log.log(Severity::Warning, "receiver", "cannot send, data dropped");
     dropping = dropped;
   });
-  app::UnixListener dab(o.dab);
+  std::unique_ptr<app::UnixListener> dabSocket;
+  std::unique_ptr<app::ReceiverLink> dabSerial;
+  if (o.dab.rfind("unix:", 0) == 0)
+    dabSocket = std::make_unique<app::UnixListener>(o.dab.substr(5));
+  else
+    dabSerial = std::make_unique<app::ReceiverLink>(o.dab, o.dabBaud);
   std::unique_ptr<app::TcpServer> server;
   if (!o.serve.empty()) {
     server = std::make_unique<app::TcpServer>(o.serve);
@@ -281,51 +352,29 @@ int run(const Options &o, app::StreamLogger &log) {
     if (!recorder.write(stream, wallClock(), data, size))
       log.log(Severity::Error, "record", "writing failed, recording stopped");
   };
-  log.log(Severity::Info, "dab", "waiting for wradio on " + o.dab);
+  if (dabSocket)
+    log.log(Severity::Info, "dab", "waiting for wradio on " + o.dab);
   if (!o.send)
     log.log(Severity::Warning, "receiver", "--no-send: nothing is written");
 
-  double retry = 0, report = monotonic() + o.status, lastData = 0;
-  std::string lastError;
-  bool connected = false; // the receiver link is open
-  bool silent = false;    // reopened for lack of data, none since
+  double report = monotonic() + o.status;
+  Keeper receiverKeeper{receiver, o.receiver, "receiver"};
+  std::optional<Keeper> dabKeeper;
+  if (dabSerial)
+    dabKeeper.emplace(Keeper{*dabSerial, o.dab, "dab"});
   uint8_t buffer[4096];
   std::vector<pollfd> watch;
   while (!stop) {
     double now = monotonic();
-    // The link can close on reading or writing: unplugged, or the connection
-    // broke. It is then opened again until that succeeds.
-    if (connected && receiver.fd() < 0) {
-      log.log(Severity::Warning, "receiver", "connection lost, reconnecting");
-      connected = false;
-      retry = now + kReopen;
-    }
-    if (connected && now - lastData > kReceiverSilence) {
-      log.log(silent ? Severity::Debug : Severity::Warning, "receiver",
-              "no data, reopening");
-      silent = true;
-      receiver.close();
-      connected = false;
-      retry = now;
-    }
-    if (!connected && now >= retry) {
-      std::string error = receiver.open();
-      if (error.empty()) {
-        log.log(silent ? Severity::Debug : Severity::Info, "receiver",
-                "opened " + o.receiver);
-        connected = true;
-        lastData = now;
-        engine.receiverConnected(now);
-      } else if (error != lastError) { // say it once, then retry quietly
-        log.log(Severity::Error, "receiver", error);
-      }
-      lastError = error;
-      retry = now + kReopen;
-    }
+    if (receiverKeeper.maintain(log, now))
+      engine.receiverConnected(now);
+    if (dabKeeper)
+      dabKeeper->maintain(log, now);
 
     watch = {
-        {dab.listenFd(), POLLIN, 0},
-        {dab.clientFd(), POLLIN, 0}, // ignored by poll() while -1
+        // poll() ignores entries that are -1
+        {dabSocket ? dabSocket->listenFd() : -1, POLLIN, 0},
+        {dabSocket ? dabSocket->clientFd() : dabSerial->fd(), POLLIN, 0},
         {receiver.fd(),
          static_cast<short>(POLLIN | (receiver.writePending() ? POLLOUT : 0)),
          0}};
@@ -340,13 +389,16 @@ int run(const Options &o, app::StreamLogger &log) {
     now = monotonic();
 
     if (watch[1].revents) {
-      size_t n = dab.read(buffer, sizeof buffer);
+      size_t n = dabSocket ? dabSocket->read(buffer, sizeof buffer)
+                           : dabSerial->read(buffer, sizeof buffer);
       record("dab", buffer, n);
       engine.correctionInput(buffer, n, now);
-      if (dab.clientFd() < 0)
+      if (dabSocket && dabSocket->clientFd() < 0)
         log.log(Severity::Warning, "dab", "wradio disconnected");
+      if (dabKeeper && n)
+        dabKeeper->received(now);
     }
-    if (watch[0].revents && dab.accept())
+    if (watch[0].revents && dabSocket->accept())
       log.log(Severity::Info, "dab", "wradio connected");
     if (watch[2].revents & POLLOUT)
       receiver.flush();
@@ -356,10 +408,8 @@ int run(const Options &o, app::StreamLogger &log) {
       engine.receiverInput(buffer, n, now);
       if (server && n)
         serving(server->send(buffer, n));
-      if (n) {
-        lastData = now;
-        silent = false;
-      }
+      if (n)
+        receiverKeeper.received(now);
     }
 
     if (server)

@@ -42,4 +42,11 @@ esac
 
 #DEBHELPER#
 
+# only restarts a running service
+if [ "$1" = configure ] && [ -n "$2" ] && [ -d /run/systemd/system ]; then
+    db_stop
+    systemctl --system daemon-reload >/dev/null || true
+    deb-systemd-invoke try-restart zz-ssr.service >/dev/null || true
+fi
+
 exit 0

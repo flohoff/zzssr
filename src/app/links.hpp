@@ -63,8 +63,8 @@ private:
   Descriptor server_, client_;
 };
 
-/// The GNSS receiver: a serial device, or "tcp:host:port" for a receiver
-/// behind a network serial server. Reopened after failures.
+/// A GNSS or DAB receiver: a serial device, or "tcp:host:port" for one behind a
+/// network serial server. Reopened after failures.
 class ReceiverLink {
 public:
   /// \param address  device path or tcp:host:port

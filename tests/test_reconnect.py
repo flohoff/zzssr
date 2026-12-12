@@ -90,6 +90,87 @@ class Receiver:
         return any(c.endswith("UNLOG GNGGA") for c in self.commands)
 
 
+def frame(payload):
+    """An RTCM 3 frame."""
+    data = bytes((0xD3, 0, len(payload))) + payload
+    crc = 0
+    for byte in data:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1864CFB
+    return data + crc.to_bytes(3, "big")
+
+
+def serial_dab(program, work, antex):
+    """Corrections from a serial port, RTCM frames between text lines."""
+    link, log = os.path.join(work, "dabtty"), os.path.join(work, "dablog")
+    dab = Receiver(link)
+    dab.talks = False
+    dab.plug()
+    process = subprocess.Popen([
+        program, "--antex", antex, "--ref-datum", "ITRF20", "--dab", link,
+        "--receiver", os.path.join(work, "none"), "--status", "1",
+        "--log-file", log
+    ])
+
+    def expect(what, text):
+        end = time.time() + 15
+        while time.time() < end:
+            if os.path.exists(log):
+                with open(log) as f:
+                    if text in f.read():
+                        print("ok:", what)
+                        return
+            if dab.master is not None:
+                os.write(dab.master, b"tuned 5C\r\n" + gga() +
+                         frame(b"\x3e\xd0\x00\x00") + b"snr 12\r\n")
+            time.sleep(0.2)
+        with open(log) as f:
+            raise AssertionError("%s did not happen\n%s" % (what, f.read()))
+
+    try:
+        expect("serial DAB opened", "dab: opened " + link)
+        expect("frames between text lines", "dab: data arriving")
+        dab.unplug()
+        expect("loss of serial DAB noticed", "dab: connection lost")
+        dab.plug()
+        end = time.time() + 10
+        while time.time() < end:
+            with open(log) as f:
+                if f.read().count("dab: opened") == 2:
+                    break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("serial DAB not reopened")
+        print("ok: serial DAB reopened")
+    finally:
+        process.terminate()
+        code = process.wait(10)
+    assert code == 0, "exit code %d" % code
+
+
+def default_dab(program, work, antex):
+    """The default socket follows the service's runtime directory."""
+    log = os.path.join(work, "runlog")
+    process = subprocess.Popen([
+        program, "--antex", antex, "--ref-datum", "ITRF20", "--receiver",
+        os.path.join(work, "none"), "--log-file", log
+    ], env={**os.environ, "RUNTIME_DIRECTORY": work + ":/nonexistent"})
+    socket_path = os.path.join(work, "sapos-dab")
+    try:
+        end = time.time() + 10
+        while not os.path.exists(socket_path):
+            assert time.time() < end, "no socket in the runtime directory"
+            time.sleep(0.1)
+        print("ok: socket in the runtime directory")
+    finally:
+        process.terminate()
+        code = process.wait(10)
+    assert code == 0, "exit code %d" % code
+
+
 def main():
     program = sys.argv[1]
     with tempfile.TemporaryDirectory() as work:
@@ -102,10 +183,13 @@ def main():
                     ("BLOCK               G05", "TYPE / SERIAL NO"),
                     ("", "END OF ANTENNA")):
                 f.write("%-60s%s\n" % (content, label))
+        default_dab(program, work, antex)
+        serial_dab(program, work, antex)
         dab = os.path.join(work, "dab")
         receiver = Receiver(link)
         process = subprocess.Popen([
-            program, "--antex", antex, "--ref-datum", "ITRF20", "--dab", dab,
+            program, "--antex", antex, "--ref-datum", "ITRF20",
+            "--dab", "unix:" + dab,
             "--receiver", link, "--rate", "10", "--status", "1",
             "--log-file", log
         ])
