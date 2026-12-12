@@ -7,11 +7,61 @@ No vendor code, no disassembly: SSRZ spec and black-box comparison only.
 
 ## Purpose
 
-A rover needs corrections to reach centimetre accuracy. The SAPOS SSRZ
-stream carries them in the DAB multiplex, so no mobile data link is needed.
-zzssr turns the stream into RTCM (observations) for the GNSS receiver.
+A GNSS receiver alone is metres off. Satellite orbits and clocks, signal
+delays, the ionosphere and the troposphere add up to errors that a
+centimetre position must remove. The SAPOS SSRZ stream carries the
+corrections in the DAB multiplex, so the rover needs no mobile data link.
 
 ![Errors corrected by the SSRZ stream](doc/ssrz-corrections.svg)
+
+### Error sources
+
+Corrected by the SSRZ stream:
+
+- Satellite orbit: the broadcast ephemeris is off by about a metre. SSRZ
+  sends radial, along-track and cross-track corrections to it (ZM002).
+- Satellite clock: the broadcast clock is off by about a metre. SSRZ sends an
+  offset and a drift (ZM002).
+- Code biases: each signal has its own hardware delay in the satellite. They
+  matter when signals are combined (ZM002).
+- Phase biases: the same for the carrier phase. They keep the ambiguities
+  integer, so the rover can fix them (ZM002).
+- Ionosphere: charged particles delay the code and advance the phase, by
+  metres up to tens of metres. The effect depends on frequency, satellite
+  direction and time. SSRZ sends a global model, regional values per
+  satellite and a residual on a grid (ZM005, ZM003).
+- Troposphere: the neutral atmosphere delays all signals by 2 to 25 m,
+  depending on elevation. SSRZ sends scale factors to a model and residuals
+  on a grid (ZM004).
+
+Computed by zzssr, not in the stream:
+
+- Satellite antenna: the phase centre differs from the centre of mass and
+  varies with direction and frequency (ANTEX file).
+- Phase wind-up: the carrier phase depends on the orientation of both
+  antennas.
+- Solid earth tide: the ground moves by decimetres with moon and sun.
+- Earth rotation (Sagnac): the Earth turns while the signal travels.
+- Datum: the orbits are in ITRF, the receiver works in ETRF.
+
+### PPP-RTK
+
+- PPP: precise orbits and clocks from a service, no base station. The
+  carrier phase ambiguities stay unknown, so convergence takes long.
+- RTK: observations of a nearby base station cancel the common errors, and
+  the ambiguities are fixed in seconds. It needs a base close to the rover.
+- PPP-RTK: a network computes every error source separately, including phase
+  biases and the atmosphere on a grid. The rover fixes the ambiguities with
+  one receiver and no base station. SSRZ is such a state space format.
+
+### Why SSRZ to observations
+
+SSRZ gives the errors per source and place. Most receivers expect
+observations of a base station (RTCM) and do not understand SSRZ.
+zzssr evaluates the errors at the rover position and sends synthetic
+observations of a virtual reference station next to it. The receiver's RTK
+engine then works as with a real base: it differences rover and station
+observations, the common errors cancel and the ambiguities get fixed.
 
 ## License
 
