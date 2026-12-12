@@ -168,10 +168,13 @@ Not sent: satellite yaw, QZSS.
 
 ## Specifications
 
-- SPARTN Interface Control Document v2.0.2 (2022-02-21): <https://www.spartnformat.org>
+- SPARTN Interface Control Document v2.0.3 (2025-11):
+  <https://www.spartnformat.org/wp-content/uploads/251107_SPARTN_v2.0.3.pdf>
 - u-blox ZED-X20P Integration Manual, UBXDOC-963802114-12901: <https://www.u-blox.com>
 - u-blox 20 HPG 2.00 Interface Description, UBXDOC-304424225-19888: <https://www.u-blox.com>
-- SSRZ specification v1.1.3 (2025-04-15): no public link known; service description:
+- SSRZ specification v1.1.4 (2026-03-11):
+  <https://www.geopp.de/wp-content/uploads/2026/12/gpp_ssrz_v1_1_4_release_w20260311.pdf>
+- SSRZ service description:
   <https://gepos.sapos.de/wp-content/uploads/2025/02/202502_Produktinformation_PPP_RTK_v1_3.pdf>
 
 ## TCP server
@@ -313,6 +316,7 @@ Reference behaviour, found by black box comparison:
 - Global VTEC order: cosine terms by order then degree, then sine terms.
 - Gridded values: nearest grid only, plane fit, weights 1/d^3.
 - Wet delay uses Tetens saturation pressure, not the spec humidity table.
+  v1.1.4 caps the table value at a saturation pressure instead; not compared.
 - Geoid: 10 degree grid.
 - Troposphere mapping improvement is not applied.
 - BeiDou corrections name ephemerides by toe / 720 s modulo 240.
@@ -326,11 +330,11 @@ Known differences: gridded ionosphere up to 0.4 mm on some low satellites.
 Missing: ZM008 (QIX), satellite dependent global ionosphere.
 ZM001/003/005 stay pending if the ZM002 of their interval was lost.
 
-Where real data differs from spec v1.1.3:
+Where real data differs from spec v1.1.4 (the grid resolution exponent PC(2,0)
+was fixed there, v1.1.3 had PC(2,1,0)):
 
 - All bit masks are sent lowest bit first.
 - Code biases are ordered by GNSS, signal, satellite.
-- Grid resolution exponent is PC(2,0), not PC(2,1,0).
 - ZM024 type code is `11 111 1101`.
 - Troposphere mapping parameter count is inferred as (h+1)(v+1).
 
